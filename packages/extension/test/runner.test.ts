@@ -1,6 +1,6 @@
 import * as path from 'node:path';
 import { describe, expect, test } from 'vitest';
-import { bindSteps, designates, stepLabel, stepNote, type LibraryStep } from '../src/extension/runner/step-binding.js';
+import { bindSteps, candidates, designates, stepLabel, stepNote, type LibraryStep } from '../src/extension/runner/step-binding.js';
 import {
     DEFAULT_RUNNER, cannotRun, dataflowFlag, jobsArguments, readJobs, relaunchWithout, resolveRunner, runnerArguments, runsJobs, streamsEvents
 } from '../src/extension/runner/runner-invocation.js';
@@ -34,8 +34,9 @@ describe('an id designates an element', () => {
         expect(designates('e_metric', 'j', ['e_metric', 'j:x:e_metric'])).toBe('e_metric');
     });
 
-    test('a tail shared by two elements designates neither', () => {
+    test('a tail shared by two elements designates neither, and may mean both', () => {
         expect(designates('e', 'j', ['j:a:e', 'j:b:e'])).toBeUndefined();
+        expect(candidates('e', 'j', ['j:a:e', 'j:b:e'])).toEqual(['j:a:e', 'j:b:e']);
     });
 
     test('a qualified id names the justification, then the element', () => {
@@ -45,32 +46,56 @@ describe('an id designates an element', () => {
 
 describe('binding a model\'s elements', () => {
 
-    test('each element gets the steps that designate it, by its id in the model', () => {
+    test('each element gets the steps that designate it, by its id in the model; a step for another model is left out', () => {
         const bound = bindSteps('release', ['e1', 'e2', 's'], [
             step(['release:e1'], 'tests_pass'),
             step(['e2'], 'changelog_ok'),
             step(['release:s'], 'gates', 'strategy'),
             step(['other:e9'], 'elsewhere')
         ]);
-        expect(bound.get('e1')!.map(s => s.functionName)).toEqual(['tests_pass']);
-        expect(bound.get('e2')!.map(s => s.functionName)).toEqual(['changelog_ok']);
-        expect(bound.get('s')!.map(s => s.functionName)).toEqual(['gates']);
-        expect(bound.size).toBe(3);
+        expect(bound.steps.get('e1')!.map(s => s.functionName)).toEqual(['tests_pass']);
+        expect(bound.steps.get('e2')!.map(s => s.functionName)).toEqual(['changelog_ok']);
+        expect(bound.steps.get('s')!.map(s => s.functionName)).toEqual(['gates']);
+        expect(bound.steps.size).toBe(3);
+        expect(bound.ambiguous.size).toBe(0);
+    });
+
+    test('a step\'s id that designates nothing leaves its other ids binding', () => {
+        const bound = bindSteps('release', ['e1'], [step(['other:e9', 'release:e1'], 'shared')]);
+        expect(bound.steps.get('e1')!.map(s => s.functionName)).toEqual(['shared']);
+    });
+
+    test('what an ambiguous id may mean is ambiguous, not unbound, when its step binds nothing', () => {
+        const bound = bindSteps('j', ['a:e', 'b:e', 'c'], [step(['e'], 'either')]);
+        expect(bound.steps.size).toBe(0);
+        expect([...bound.ambiguous]).toEqual(['a:e', 'b:e']);
+    });
+
+    test('an ambiguous id is redundant when its step binds an element by another', () => {
+        const bound = bindSteps('j', ['a:e', 'b:e'], [step(['e', 'j:a:e'], 'first')]);
+        expect(bound.steps.get('a:e')!.map(s => s.functionName)).toEqual(['first']);
+        expect(bound.ambiguous.size).toBe(0);
+    });
+
+    test('an element another step binds is not ambiguous', () => {
+        const bound = bindSteps('j', ['a:e', 'b:e'], [step(['e'], 'either'), step(['b:e'], 'second')]);
+        expect(bound.steps.get('b:e')!.map(s => s.functionName)).toEqual(['second']);
+        expect([...bound.ambiguous]).toEqual(['a:e']);
     });
 
     test('an element implemented twice keeps both steps, as the runner will report', () => {
         const bound = bindSteps('j', ['e'], [step(['j:e'], 'one'), step(['e'], 'two')]);
-        expect(bound.get('e')!.map(s => s.functionName)).toEqual(['one', 'two']);
+        expect(bound.steps.get('e')!.map(s => s.functionName)).toEqual(['one', 'two']);
     });
 
     test('a step\'s aliases for one element bind it once', () => {
         const bound = bindSteps('j', ['e'], [step(['j:e', 'e'], 'one')]);
-        expect(bound.get('e')).toHaveLength(1);
+        expect(bound.steps.get('e')).toHaveLength(1);
     });
 
     test('an override of a template\'s @support binds through its qualified id', () => {
         const bound = bindSteps('release', ['Signoff:review'], [step(['review'], 'reviewed')]);
-        expect(bound.get('Signoff:review')!.map(s => s.functionName)).toEqual(['reviewed']);
+        expect(bound.steps.get('Signoff:review')!.map(s => s.functionName)).toEqual(['reviewed']);
     });
 });
 
@@ -83,7 +108,7 @@ describe('what an Outline row says', () => {
 
     test('an inherited element is reached by a step written for its own id', () => {
         const bound = bindSteps('release', ['e1', 'lib:Signoff:s'], [step(['s'], 'sign', 'strategy')]);
-        expect(bound.get('lib:Signoff:s')!.map(s => s.functionName)).toEqual(['sign']);
+        expect(bound.steps.get('lib:Signoff:s')!.map(s => s.functionName)).toEqual(['sign']);
     });
 
     test.each([
@@ -92,9 +117,12 @@ describe('what an Outline row says', () => {
         ['that two steps claim it', 'evidence', [step(['e'], 'a'), step(['e'], 'b')], true, '2 steps'],
         ['that a required element has no step', 'strategy', undefined, true, 'no step'],
         ['nothing for an optional element without one', 'conclusion', undefined, true, undefined],
-        ['nothing for an @support, which is never run', 'support', undefined, true, undefined]
-    ])('%s', (_case, kind, steps, checked, note) => {
-        expect(stepNote(kind as string, steps as LibraryStep[] | undefined, checked as boolean)).toBe(note);
+        ['nothing for an @support, which is never run', 'support', undefined, true, undefined],
+        ['that a step\'s id is ambiguous, rather than no step', 'evidence', undefined, true, 'ambiguous step id', true],
+        ['that a step\'s id is ambiguous, for an optional element too', 'conclusion', undefined, true, 'ambiguous step id', true],
+        ['nothing about it before any library is checked', 'evidence', undefined, false, undefined, true]
+    ])('%s', (_case, kind, steps, checked, note, ambiguous = false) => {
+        expect(stepNote(kind as string, steps as LibraryStep[] | undefined, checked as boolean, ambiguous as boolean)).toBe(note);
     });
 });
 

@@ -5,7 +5,7 @@ import { messageOf } from '../../shared/errors.js';
 import { cursorAt, type Model } from './models-tree.js';
 import { editorRange, sameFile, type ModelsView } from './models-view.js';
 import type { LibrariesView } from '../runner/libraries-view.js';
-import { bindSteps, stepLabel, stepNote, type LibraryStep } from '../runner/step-binding.js';
+import { bindSteps, stepLabel, stepNote, type Bindings, type LibraryStep } from '../runner/step-binding.js';
 import {
     ELEMENT_COLORS,
     ELEMENT_ICONS,
@@ -28,6 +28,8 @@ interface StepRow {
 type Row = Element | StepRow;
 
 const isStep = (row: Row): row is StepRow => 'step' in row;
+
+const NO_BINDINGS: Bindings = { steps: new Map(), ambiguous: new Set() };
 
 /**
  * The jPipe activity's Outline: the elements of the model selected in Models.
@@ -57,7 +59,7 @@ export class ElementsView implements vscode.TreeDataProvider<Row>, vscode.Dispos
     /** The id of the row last selected; see `ModelsView.selectedKey` for why it is kept here. */
     private selectedId: string | undefined;
     /** The steps of the checked libraries implementing each element, by element id. */
-    private bindings = new Map<string, LibraryStep[]>();
+    private bindings: Bindings = NO_BINDINGS;
     /** Whether any library was checked when the steps were bound: what "no step" is said against. */
     private anyChecked = false;
 
@@ -144,11 +146,11 @@ export class ElementsView implements vscode.TreeDataProvider<Row>, vscode.Dispos
         this.anyChecked = this.libraries.checkedLibraries().length > 0;
         this.bindings = this.model && this.elements
             ? bindSteps(this.model.name, this.elements.map(e => e.id), this.libraries.checkedSteps())
-            : new Map();
+            : NO_BINDINGS;
     }
 
     async getChildren(row?: Row): Promise<Row[]> {
-        if (row) return isStep(row) ? [] : (this.bindings.get(row.id) ?? []).map(step => ({ element: row, step }));
+        if (row) return isStep(row) ? [] : (this.bindings.steps.get(row.id) ?? []).map(step => ({ element: row, step }));
         await this.loader.loaded();
         setTimeout(() => void this.revealElementAtCursor(), 0);
         return this.elements ?? [];
@@ -181,15 +183,16 @@ export class ElementsView implements vscode.TreeDataProvider<Row>, vscode.Dispos
     }
 
     private elementItem(element: Element): vscode.TreeItem {
-        const steps = this.bindings.get(element.id);
+        const steps = this.bindings.steps.get(element.id);
         // Open by default: the steps are what a checked library is looked at for.
         const item = new vscode.TreeItem(elementLabel(element), steps?.length
             ? vscode.TreeItemCollapsibleState.Expanded
             : vscode.TreeItemCollapsibleState.None);
         item.id = element.id;
         item.iconPath = new vscode.ThemeIcon(ELEMENT_ICONS[element.kind], new vscode.ThemeColor(ELEMENT_COLORS[element.kind]));
-        // In grey, only what is wrong: a required element no step implements, or one with several.
-        item.description = stepNote(element.kind, steps, this.anyChecked);
+        // In grey, only what is wrong: a required element no step implements, one with several, or one
+        // a step's ambiguous id may have meant.
+        item.description = stepNote(element.kind, steps, this.anyChecked, this.bindings.ambiguous.has(element.id));
         item.tooltip = `${element.kind === 'support' ? '@support' : element.kind} ${element.id}` +
             (element.label ? `\n${element.label}` : '') +
             (element.inheritedFrom ? `\nInherited from ${element.inheritedFrom.template}` : '');

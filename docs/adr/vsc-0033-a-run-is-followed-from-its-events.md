@@ -17,7 +17,8 @@ validation found; `element.started` says that a step is about to be called; `sou
 a source the step declares — a file, a glob, a value in a JSON file, a variable of the environment
 — was observed, and whether it was reached, before the step is called; `element.decided`
 carries the element exactly as the report will write it; `run.ended` gives the verdict. The events
-have a version of their own (`1.x`), which only adds events and fields within a major version.
+have a version of their own (`2.x` from jpipe-runner 4.6, `1.x` before), which only adds events
+and fields within a major version.
 They promise a causal order and nothing more: two elements' events may interleave, since the
 runner may later call independent steps together (jpipe-runner#174).
 
@@ -55,7 +56,8 @@ replaces what they said when the run ends.
   starting over, and is read again from its start. Each launch writes a file of its own, the `n`
   in its name counting the launches of the run, so a run launched again never reads the first
   launch's lines.
-- **Versioned as the report is.** Major version `1` is read; events and fields it does not know are
+- **Versioned as the report is.** Major versions `1` and `2` are read, `2` differing only in its
+  diagnostics' codes, as the report's version 3 does; events and fields it does not know are
   ignored. A stream of another major version is not read, which the log says, and the run is shown
   when it ends, as before.
 - **What the events say is kept on the run on show** (`progress` in `runner/run-state.ts`): every

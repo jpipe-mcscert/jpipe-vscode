@@ -1,5 +1,12 @@
 ## Changelog
 
+### v2.2.0 (Unreleased)
+- Leader: Sébastien Mosser
+  - Bug Fixes:
+    - **Runs work with jpipe-runner 4.6.** jpipe-runner 4.6.0 writes its report and its progress in new versions, which the extension refused: the Results view said it could not read the report, and the Run panel stopped following the run as soon as it started. Both are read again, and older jpipe-runner releases still work as before. Problems now show the runner's new codes, such as `V04E` for an evidence or a strategy without a step, whose letters say when the runner found the problem (loading the model, importing the libraries, validation, or running a step) and how serious it is (#148)
+  - Changes:
+    - **The Outline names an ambiguous step id.** When a step's id could mean several elements of the model, such as `e` for both `a:e` and `b:e`, jpipe-runner refuses that id, and the fix is a longer one. The Outline said "no step" on each of those elements, as if a step were missing; it now says "ambiguous step id" (#148)
+
 ### v2.1.0 (2026-11-24)
 - Leader: Sébastien Mosser
   - Features:
