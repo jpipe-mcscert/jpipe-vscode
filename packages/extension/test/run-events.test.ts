@@ -8,8 +8,8 @@ import { RunEventReader, followEvents, nextProgress, type EventListener, type Ru
 /**
  * Reading a run's events as jpipe-runner writes them (`--events PATH`, jpipe-runner ADR-0030;
  * jpipe-vscode ADR-VSC-0033). The fixture is the release example's stream, quoted from the
- * runner's own `docs/events.md`: two evidence, one failing, and the strategy and conclusion
- * skipped because of it.
+ * runner's own `docs/events.md` (4.6.0, events 2.0): two evidence, one failing, and the strategy
+ * and conclusion skipped because of it.
  */
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -26,7 +26,7 @@ function after(lines: readonly string[]): RunProgress | null {
 }
 
 const started = (elements: string[], over: Record<string, unknown> = {}) => JSON.stringify({
-    event: 'run.started', seq: 0, elapsed_ms: 0, schema_version: '1.0', report_schema_version: '2.0',
+    event: 'run.started', seq: 0, elapsed_ms: 0, schema_version: '2.0', report_schema_version: '3.0',
     justification: 'j', elements, strict: false, dry_run: false, ...over
 });
 
@@ -110,9 +110,9 @@ describe('one event at a time', () => {
         let progress = nextProgress(null, started(['j:e'])) as RunProgress;
         progress = nextProgress(progress, JSON.stringify({
             event: 'element.decided', seq: 1, elapsed_ms: 0, element: { id: 'j:e', status: 'fail' },
-            diagnostics: [{ code: 'JP019', severity: 'error', element: 'j:e', message: 'cannot read x' }]
+            diagnostics: [{ code: 'R01E', severity: 'error', element: 'j:e', message: 'cannot read x' }]
         })) as RunProgress;
-        expect(progress.decided.get('j:e')!.diagnostics).toMatchObject([{ code: 'JP019', element: 'j:e' }]);
+        expect(progress.decided.get('j:e')!.diagnostics).toMatchObject([{ code: 'R01E', element: 'j:e' }]);
     });
 
     test('an event or a field it does not know changes nothing', () => {
@@ -152,12 +152,17 @@ describe('one event at a time', () => {
     });
 
     test('a later minor version is read', () => {
-        expect(nextProgress(null, started(['j:e'], { schema_version: '1.4' }))).toMatchObject({ elements: ['j:e'] });
+        expect(nextProgress(null, started(['j:e'], { schema_version: '2.4' }))).toMatchObject({ elements: ['j:e'] });
+    });
+
+    test('the version before jpipe-runner 4.6 is read too, whose codes were JPnnn', () => {
+        expect(nextProgress(null, started(['j:e'], { schema_version: '1.1', report_schema_version: '2.1' })))
+            .toMatchObject({ elements: ['j:e'] });
     });
 
     test('another major version is not', () => {
-        expect(nextProgress(null, started(['j:e'], { schema_version: '2.0' }))).toEqual({
-            problem: 'jpipe-runner wrote its events in version 2.0, and this extension reads version 1'
+        expect(nextProgress(null, started(['j:e'], { schema_version: '3.0' }))).toEqual({
+            problem: 'jpipe-runner wrote its events in version 3.0, and this extension reads versions 1 and 2'
         });
     });
 });
@@ -184,8 +189,8 @@ describe('reading the bytes as they arrive', () => {
 
     test('a stream in another major version is not read any further', () => {
         const reader = new RunEventReader();
-        reader.read(bytes(`${started(['j:e'], { schema_version: '2.0' })}\n`));
-        expect(reader.problem).toContain('version 2.0');
+        reader.read(bytes(`${started(['j:e'], { schema_version: '3.0' })}\n`));
+        expect(reader.problem).toContain('version 3.0');
         expect(reader.read(bytes(`${started(['j:e'])}\n`))).toBe(false);
         expect(reader.progress).toBeNull();
     });
@@ -242,7 +247,7 @@ describe('following the file', () => {
 
     test('says once that a stream is in a version it does not read', async () => {
         const onProblem = vi.fn();
-        writeFileSync(file, `${started(['j:e'], { schema_version: '2.0' })}\n`);
+        writeFileSync(file, `${started(['j:e'], { schema_version: '3.0' })}\n`);
         const follower = followEvents(file, listener({ onProblem }), 5);
         await vi.waitFor(() => expect(onProblem).toHaveBeenCalled());
         await follower.stop();

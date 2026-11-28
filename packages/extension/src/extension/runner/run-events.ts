@@ -13,10 +13,14 @@
  * read at all.
  */
 import { open } from 'node:fs/promises';
-import { isObject, parseDiagnostics, parseElement, text, texts, type ReportDiagnostic, type ReportElement } from './run-report.js';
+import { isObject, parseDiagnostics, parseElement, text, texts, versionList, type ReportDiagnostic, type ReportElement } from './run-report.js';
 
-/** The events' major version this reads. Within it, events and fields are only ever added. */
-const MAJOR = '1';
+/**
+ * The events' major versions this reads: 1 from jpipe-runner 4.1 to 4.5, 2 from 4.6 on. Within one,
+ * events and fields are only ever added. 2 changed only the format of a diagnostic's `code`, as the
+ * report's version 3 did, so both read alike.
+ */
+const MAJORS: readonly string[] = ['1', '2'];
 
 /** An element the run has decided. */
 export interface DecidedElement {
@@ -58,8 +62,8 @@ export interface StreamProblem {
 /** A stream that starts: every element, and nothing decided; or why it is not read. */
 function startedRun(event: Record<string, unknown>): RunProgress | StreamProblem {
     const version = text(event.schema_version);
-    if (version.split('.')[0] !== MAJOR) {
-        return { problem: `jpipe-runner wrote its events in version ${version || '(none)'}, and this extension reads version ${MAJOR}` };
+    if (!MAJORS.includes(version.split('.')[0])) {
+        return { problem: `jpipe-runner wrote its events in version ${version || '(none)'}, and this extension reads versions ${versionList(MAJORS)}` };
     }
     return {
         elements: texts(event.elements), running: new Map(), decided: new Map(), observed: new Map(),

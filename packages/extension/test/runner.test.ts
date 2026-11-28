@@ -1,6 +1,8 @@
 import * as path from 'node:path';
 import { describe, expect, test } from 'vitest';
-import { bindSteps, designates, stepLabel, stepNote, type LibraryStep } from '../src/extension/runner/step-binding.js';
+import {
+    bindSteps, bindingOf, candidates, designates, stepLabel, stepNote, stepProblem, stepsUnder, type ElementBinding, type LibraryStep
+} from '../src/extension/runner/step-binding.js';
 import {
     DEFAULT_RUNNER, cannotRun, dataflowFlag, jobsArguments, readJobs, relaunchWithout, resolveRunner, runnerArguments, runsJobs, streamsEvents
 } from '../src/extension/runner/runner-invocation.js';
@@ -34,8 +36,9 @@ describe('an id designates an element', () => {
         expect(designates('e_metric', 'j', ['e_metric', 'j:x:e_metric'])).toBe('e_metric');
     });
 
-    test('a tail shared by two elements designates neither', () => {
+    test('a tail shared by two elements designates neither, and may mean both', () => {
         expect(designates('e', 'j', ['j:a:e', 'j:b:e'])).toBeUndefined();
+        expect(candidates('e', 'j', ['j:a:e', 'j:b:e'])).toEqual(['j:a:e', 'j:b:e']);
     });
 
     test('a qualified id names the justification, then the element', () => {
@@ -45,32 +48,94 @@ describe('an id designates an element', () => {
 
 describe('binding a model\'s elements', () => {
 
-    test('each element gets the steps that designate it, by its id in the model', () => {
+    test('each element gets the steps that designate it, by its id in the model; a step for another model is left out', () => {
         const bound = bindSteps('release', ['e1', 'e2', 's'], [
             step(['release:e1'], 'tests_pass'),
             step(['e2'], 'changelog_ok'),
             step(['release:s'], 'gates', 'strategy'),
             step(['other:e9'], 'elsewhere')
         ]);
-        expect(bound.get('e1')!.map(s => s.functionName)).toEqual(['tests_pass']);
-        expect(bound.get('e2')!.map(s => s.functionName)).toEqual(['changelog_ok']);
-        expect(bound.get('s')!.map(s => s.functionName)).toEqual(['gates']);
-        expect(bound.size).toBe(3);
+        expect(bound.steps.get('e1')!.map(s => s.functionName)).toEqual(['tests_pass']);
+        expect(bound.steps.get('e2')!.map(s => s.functionName)).toEqual(['changelog_ok']);
+        expect(bound.steps.get('s')!.map(s => s.functionName)).toEqual(['gates']);
+        expect(bound.steps.size).toBe(3);
+        expect(bound.ambiguous.size).toBe(0);
+    });
+
+    test('a step\'s id that designates nothing leaves its other ids binding', () => {
+        const bound = bindSteps('release', ['e1'], [step(['other:e9', 'release:e1'], 'shared')]);
+        expect(bound.steps.get('e1')!.map(s => s.functionName)).toEqual(['shared']);
+    });
+
+    test('what an ambiguous id may mean is ambiguous, not unbound, when its step binds nothing', () => {
+        const either = step(['e'], 'either');
+        const bound = bindSteps('j', ['a:e', 'b:e', 'c'], [either]);
+        expect(bound.steps.size).toBe(0);
+        expect([...bound.ambiguous.keys()]).toEqual(['a:e', 'b:e']);
+        expect(bound.ambiguous.get('a:e')).toEqual([{ step: either, id: 'e', elements: ['a:e', 'b:e'] }]);
+        expect(stepsUnder(bindingOf(bound, 'a:e'))).toEqual([either]);
+    });
+
+    test('an ambiguous id is refused on the element its step binds by another id', () => {
+        // The runner reports `V01E` for the id; only what it may mean is not contested.
+        const first = step(['e', 'j:a:e'], 'first');
+        const bound = bindSteps('j', ['a:e', 'b:e'], [first]);
+        expect(bound.steps.get('a:e')).toEqual([first]);
+        expect(bound.ambiguous.get('a:e')).toEqual([{ step: first, id: 'e', elements: ['a:e', 'b:e'] }]);
+        expect(bound.ambiguous.has('b:e')).toBe(false);
+        expect(stepsUnder(bindingOf(bound, 'a:e'))).toEqual([first]);
+    });
+
+    test('an element another step binds is not ambiguous', () => {
+        const bound = bindSteps('j', ['a:e', 'b:e'], [step(['e'], 'either'), step(['b:e'], 'second')]);
+        expect(bound.steps.get('b:e')!.map(s => s.functionName)).toEqual(['second']);
+        expect([...bound.ambiguous.keys()]).toEqual(['a:e']);
     });
 
     test('an element implemented twice keeps both steps, as the runner will report', () => {
         const bound = bindSteps('j', ['e'], [step(['j:e'], 'one'), step(['e'], 'two')]);
-        expect(bound.get('e')!.map(s => s.functionName)).toEqual(['one', 'two']);
+        expect(bound.steps.get('e')!.map(s => s.functionName)).toEqual(['one', 'two']);
     });
 
     test('a step\'s aliases for one element bind it once', () => {
         const bound = bindSteps('j', ['e'], [step(['j:e', 'e'], 'one')]);
-        expect(bound.get('e')).toHaveLength(1);
+        expect(bound.steps.get('e')).toHaveLength(1);
+    });
+
+    test('a step whose ids designate two elements binds neither, and is kept under both', () => {
+        const split = step(['e1', 'e2'], 'both');
+        const bound = bindSteps('j', ['e1', 'e2', 'e3'], [split]);
+        expect(bound.steps.size).toBe(0);
+        expect(bound.divergent.get('e1')).toEqual([{ step: split, elements: ['e1', 'e2'] }]);
+        expect(bound.divergent.get('e2')).toEqual([{ step: split, elements: ['e1', 'e2'] }]);
+        expect(bound.divergent.has('e3')).toBe(false);
+    });
+
+    test('an element bound by its own step still lists one that designates it among others', () => {
+        const split = step(['e1', 'e2'], 'both');
+        const bound = bindSteps('j', ['e1', 'e2'], [split, step(['e1'], 'own')]);
+        expect(bound.steps.get('e1')!.map(s => s.functionName)).toEqual(['own']);
+        expect(stepsUnder(bindingOf(bound, 'e1')).map(s => s.functionName)).toEqual(['own', 'both']);
+    });
+
+    test('a step that designates two elements makes what its ambiguous id may mean ambiguous', () => {
+        const bound = bindSteps('j', ['a:e', 'b:e', 'c', 'd'], [step(['e', 'c', 'd'], 'many')]);
+        expect([...bound.ambiguous.keys()]).toEqual(['a:e', 'b:e']);
+    });
+
+    test('a step\'s tooltip says why the runner refuses it there, and nothing when it implements the element', () => {
+        const split = step(['e1', 'e2'], 'both');
+        const either = step(['x'], 'either');
+        const own = step(['e1'], 'own');
+        const bound = bindSteps('j', ['e1', 'e2', 'a:x', 'b:x'], [split, either, own]);
+        expect(stepProblem(bindingOf(bound, 'e2'), split)).toBe('Its ids designate e1, e2, so it implements none of them: write one step for each');
+        expect(stepProblem(bindingOf(bound, 'a:x'), either)).toBe('Its id "x" may mean a:x, b:x: use a longer id');
+        expect(stepProblem(bindingOf(bound, 'e1'), own)).toBeUndefined();
     });
 
     test('an override of a template\'s @support binds through its qualified id', () => {
         const bound = bindSteps('release', ['Signoff:review'], [step(['review'], 'reviewed')]);
-        expect(bound.get('Signoff:review')!.map(s => s.functionName)).toEqual(['reviewed']);
+        expect(bound.steps.get('Signoff:review')!.map(s => s.functionName)).toEqual(['reviewed']);
     });
 });
 
@@ -83,18 +148,32 @@ describe('what an Outline row says', () => {
 
     test('an inherited element is reached by a step written for its own id', () => {
         const bound = bindSteps('release', ['e1', 'lib:Signoff:s'], [step(['s'], 'sign', 'strategy')]);
-        expect(bound.get('lib:Signoff:s')!.map(s => s.functionName)).toEqual(['sign']);
+        expect(bound.steps.get('lib:Signoff:s')!.map(s => s.functionName)).toEqual(['sign']);
     });
 
+    const binding = (over: Partial<ElementBinding> = {}): ElementBinding => ({ steps: [], divergent: [], ambiguous: [], ...over });
+    const one = step(['e'], 'tests_pass');
+    const split = { step: step(['e', 'f'], 'both'), elements: ['e', 'f'] };
+    const unclear = { step: step(['x'], 'either'), id: 'x', elements: ['a:x', 'b:x'] };
+
     test.each([
-        ['nothing before any library is checked', 'evidence', undefined, false, undefined],
-        ['nothing when one step implements it, which is a row of its own', 'evidence', [step(['e'], 'tests_pass')], true, undefined],
-        ['that two steps claim it', 'evidence', [step(['e'], 'a'), step(['e'], 'b')], true, '2 steps'],
-        ['that a required element has no step', 'strategy', undefined, true, 'no step'],
-        ['nothing for an optional element without one', 'conclusion', undefined, true, undefined],
-        ['nothing for an @support, which is never run', 'support', undefined, true, undefined]
-    ])('%s', (_case, kind, steps, checked, note) => {
-        expect(stepNote(kind as string, steps as LibraryStep[] | undefined, checked as boolean)).toBe(note);
+        ['nothing before any library is checked', 'evidence', binding(), false, undefined],
+        ['nothing when one step implements it, which is a row of its own', 'evidence', binding({ steps: [one] }), true, undefined],
+        ['that two steps claim it', 'evidence', binding({ steps: [step(['e'], 'a'), step(['e'], 'b')] }), true, '2 steps'],
+        ['that a required element has no step', 'strategy', binding(), true, 'no step'],
+        ['that a required element has no step, with no binding at all', 'strategy', undefined, true, 'no step'],
+        ['nothing for an optional element without one', 'conclusion', binding(), true, undefined],
+        ['nothing for an @support, which is never run', 'support', binding(), true, undefined],
+        ['that a step\'s id is ambiguous, rather than no step', 'evidence', binding({ ambiguous: [unclear] }), true, 'ambiguous step id'],
+        ['that a step\'s id is ambiguous, for an optional element too', 'conclusion', binding({ ambiguous: [unclear] }), true, 'ambiguous step id'],
+        ['nothing about it before any library is checked', 'evidence', binding({ ambiguous: [unclear] }), false, undefined],
+        ['that a step designates it along with others', 'evidence', binding({ divergent: [split] }), true, 'step for 2 elements'],
+        ['that, though its own step implements it', 'evidence', binding({ steps: [one], divergent: [split] }), true, 'step for 2 elements'],
+        ['that, for an optional element too', 'conclusion', binding({ divergent: [split] }), true, 'step for 2 elements'],
+        ['that, rather than an ambiguous id', 'evidence', binding({ divergent: [split], ambiguous: [unclear] }), true, 'step for 2 elements'],
+        ['that its own step has an ambiguous id', 'evidence', binding({ steps: [one], ambiguous: [unclear] }), true, 'ambiguous step id']
+    ])('%s', (_case, kind, of, checked, note) => {
+        expect(stepNote(kind as string, of as ElementBinding | undefined, checked as boolean)).toBe(note);
     });
 });
 
