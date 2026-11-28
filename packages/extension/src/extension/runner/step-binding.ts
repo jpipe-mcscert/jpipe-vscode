@@ -59,6 +59,14 @@ export interface DivergentStep {
     elements: readonly string[];
 }
 
+/** A step id that is a tail of several elements' ids, so it designates none of them (`V01E`). */
+export interface AmbiguousId {
+    step: LibraryStep;
+    id: string;
+    /** The elements it may mean, by their id in the model. */
+    elements: readonly string[];
+}
+
 /** A model's elements (by their id in the model, `e1`) and the steps of the checked libraries. */
 export interface Bindings {
     /** For each element, the steps implementing it: those whose ids designate it and no other. */
@@ -66,24 +74,30 @@ export interface Bindings {
     /** For each element, the steps whose ids designate it among others, which bind it not. */
     divergent: ReadonlyMap<string, DivergentStep[]>;
     /**
-     * The elements without a step that an ambiguous step id may have meant, when that id's step
-     * binds no element: the runner reports the id (`V01E`), not them (`V04E`).
+     * For each element, the ambiguous ids the runner refuses that concern it: those of its own step,
+     * and, when it has none, those that may mean it and whose step binds no element, for which the
+     * runner reports the id (`V01E`), not the element (`V04E`).
      */
-    ambiguous: ReadonlySet<string>;
+    ambiguous: ReadonlyMap<string, AmbiguousId[]>;
 }
 
 /** What the binding says about one element. */
 export interface ElementBinding {
     steps: readonly LibraryStep[];
     divergent: readonly DivergentStep[];
-    ambiguous: boolean;
+    ambiguous: readonly AmbiguousId[];
 }
+
+const add = <K, V>(map: Map<K, V[]>, key: K, value: V): void => {
+    map.set(key, [...(map.get(key) ?? []), value]);
+};
 
 /**
  * Which steps implement which of the model's elements, as the runner binds them, one to one.
  *
- * An element with two steps is reported by the runner (`V02E`), and a step whose ids designate
- * two elements too (`V03E`); both are kept here, so the Outline can say so rather than pick one.
+ * An element with two steps is reported by the runner (`V02E`), a step whose ids designate two
+ * elements too (`V03E`), and an id that may mean two (`V01E`); all are kept here, so the Outline
+ * can say so rather than pick one.
  */
 export function bindSteps(
     modelName: string,
@@ -94,25 +108,29 @@ export function bindSteps(
     const local = (id: string): string => localIds[exported.indexOf(id)];
     const bound = new Map<string, LibraryStep[]>();
     const divergent = new Map<string, DivergentStep[]>();
-    const contested = new Set<string>();
+    const ambiguous = new Map<string, AmbiguousId[]>();
+    const contested = new Map<string, AmbiguousId[]>();
     for (const step of steps) {
         const designated = new Set<string>();
-        const ambiguous: string[] = [];
+        const unclear: AmbiguousId[] = [];
         for (const id of step.ids) {
-            const found = candidates(id, modelName, exported);
-            if (found.length === 1) designated.add(local(found[0]));
-            else ambiguous.push(...found.map(local));
+            const found = candidates(id, modelName, exported).map(local);
+            if (found.length === 1) designated.add(found[0]);
+            else if (found.length > 1) unclear.push({ step, id, elements: found });
         }
         const elements = [...designated];
         if (elements.length === 1) {
-            bound.set(elements[0], [...(bound.get(elements[0]) ?? []), step]);
+            add(bound, elements[0], step);
+            // The runner refuses the id all the same, on the element the step binds.
+            unclear.forEach(a => add(ambiguous, elements[0], a));
         } else {
-            // A step bound by its other ids makes an ambiguous one redundant: what it may mean is unbound.
-            ambiguous.forEach(id => contested.add(id));
-            for (const id of elements) divergent.set(id, [...(divergent.get(id) ?? []), { step, elements }]);
+            for (const id of elements) add(divergent, id, { step, elements });
+            for (const a of unclear) a.elements.forEach(id => add(contested, id, a));
         }
     }
-    return { steps: bound, divergent, ambiguous: new Set([...contested].filter(id => !bound.has(id))) };
+    // What a step that binds nothing may mean is unbound, unless another step binds it.
+    for (const [id, ids] of contested) if (!bound.has(id)) ids.forEach(a => add(ambiguous, id, a));
+    return { steps: bound, divergent, ambiguous };
 }
 
 /** What `bindings` say about the element `id`. */
@@ -120,16 +138,32 @@ export function bindingOf(bindings: Bindings, id: string): ElementBinding {
     return {
         steps: bindings.steps.get(id) ?? [],
         divergent: bindings.divergent.get(id) ?? [],
-        ambiguous: bindings.ambiguous.has(id)
+        ambiguous: bindings.ambiguous.get(id) ?? []
     };
 }
 
 /**
- * The steps listed under an element: those implementing it, then those whose ids designate it
- * among others, so that the function to split is one click away.
+ * The steps listed under an element, each once: those implementing it, then those whose ids
+ * designate it among others or may mean it, so that the function to fix is one click away.
  */
 export function stepsUnder(binding: ElementBinding): LibraryStep[] {
-    return [...binding.steps, ...binding.divergent.map(d => d.step)];
+    return [...new Set([...binding.steps, ...binding.divergent.map(d => d.step), ...binding.ambiguous.map(a => a.step)])];
+}
+
+/**
+ * Why the runner refuses `step` as far as `binding`'s element is concerned, for its tooltip, or
+ * `undefined` when it implements the element.
+ */
+export function stepProblem(binding: ElementBinding, step: LibraryStep): string | undefined {
+    const divergent = binding.divergent.find(d => d.step === step);
+    if (divergent) {
+        return `Its ids designate ${divergent.elements.join(', ')}, so it implements none of them: write one step for each`;
+    }
+    const unclear = binding.ambiguous.filter(a => a.step === step);
+    if (unclear.length) {
+        return unclear.map(a => `Its id "${a.id}" may mean ${a.elements.join(', ')}: use a longer id`).join('\n');
+    }
+    return undefined;
 }
 
 /** Element kinds the runner requires a step for (`V04E`); the others take their status from below. */
@@ -141,10 +175,10 @@ const REQUIRED = new Set(['evidence', 'strategy']);
  * Nothing at all until a library is checked: without one there is no run to prepare for, and
  * "no step" on every row would be noise. After that, what the runner will refuse, in this order:
  * an element several steps claim; one a step designates along with others, of whatever kind,
- * since the runner refuses the step even when another binds the element; one a step's ambiguous id
- * may have meant, of whatever kind, whose fix is a longer id, not another step; and a required
- * element without a step. The one step of an element that is in order is a row of its own under
- * it, and needs no note.
+ * since the runner refuses the step even when another binds the element; one whose step has an
+ * ambiguous id, or that such an id may mean, of whatever kind, whose fix is a longer id, not
+ * another step; and a required element without a step. The one step of an element that is in
+ * order is a row of its own under it, and needs no note.
  */
 export function stepNote(
     elementKind: string,
@@ -155,8 +189,8 @@ export function stepNote(
     const count = binding?.steps.length ?? 0;
     if (count > 1) return `${count} steps`;
     if (binding?.divergent.length) return `step for ${binding.divergent[0].elements.length} elements`;
+    if (binding?.ambiguous.length) return 'ambiguous step id';
     if (count === 1) return undefined;
-    if (binding?.ambiguous) return 'ambiguous step id';
     return REQUIRED.has(elementKind) ? 'no step' : undefined;
 }
 

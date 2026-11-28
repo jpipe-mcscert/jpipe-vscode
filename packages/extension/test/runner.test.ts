@@ -1,7 +1,7 @@
 import * as path from 'node:path';
 import { describe, expect, test } from 'vitest';
 import {
-    bindSteps, bindingOf, candidates, designates, stepLabel, stepNote, stepsUnder, type ElementBinding, type LibraryStep
+    bindSteps, bindingOf, candidates, designates, stepLabel, stepNote, stepProblem, stepsUnder, type ElementBinding, type LibraryStep
 } from '../src/extension/runner/step-binding.js';
 import {
     DEFAULT_RUNNER, cannotRun, dataflowFlag, jobsArguments, readJobs, relaunchWithout, resolveRunner, runnerArguments, runsJobs, streamsEvents
@@ -68,21 +68,28 @@ describe('binding a model\'s elements', () => {
     });
 
     test('what an ambiguous id may mean is ambiguous, not unbound, when its step binds nothing', () => {
-        const bound = bindSteps('j', ['a:e', 'b:e', 'c'], [step(['e'], 'either')]);
+        const either = step(['e'], 'either');
+        const bound = bindSteps('j', ['a:e', 'b:e', 'c'], [either]);
         expect(bound.steps.size).toBe(0);
-        expect([...bound.ambiguous]).toEqual(['a:e', 'b:e']);
+        expect([...bound.ambiguous.keys()]).toEqual(['a:e', 'b:e']);
+        expect(bound.ambiguous.get('a:e')).toEqual([{ step: either, id: 'e', elements: ['a:e', 'b:e'] }]);
+        expect(stepsUnder(bindingOf(bound, 'a:e'))).toEqual([either]);
     });
 
-    test('an ambiguous id is redundant when its step binds an element by another', () => {
-        const bound = bindSteps('j', ['a:e', 'b:e'], [step(['e', 'j:a:e'], 'first')]);
-        expect(bound.steps.get('a:e')!.map(s => s.functionName)).toEqual(['first']);
-        expect(bound.ambiguous.size).toBe(0);
+    test('an ambiguous id is refused on the element its step binds by another id', () => {
+        // The runner reports `V01E` for the id; only what it may mean is not contested.
+        const first = step(['e', 'j:a:e'], 'first');
+        const bound = bindSteps('j', ['a:e', 'b:e'], [first]);
+        expect(bound.steps.get('a:e')).toEqual([first]);
+        expect(bound.ambiguous.get('a:e')).toEqual([{ step: first, id: 'e', elements: ['a:e', 'b:e'] }]);
+        expect(bound.ambiguous.has('b:e')).toBe(false);
+        expect(stepsUnder(bindingOf(bound, 'a:e'))).toEqual([first]);
     });
 
     test('an element another step binds is not ambiguous', () => {
         const bound = bindSteps('j', ['a:e', 'b:e'], [step(['e'], 'either'), step(['b:e'], 'second')]);
         expect(bound.steps.get('b:e')!.map(s => s.functionName)).toEqual(['second']);
-        expect([...bound.ambiguous]).toEqual(['a:e']);
+        expect([...bound.ambiguous.keys()]).toEqual(['a:e']);
     });
 
     test('an element implemented twice keeps both steps, as the runner will report', () => {
@@ -113,7 +120,17 @@ describe('binding a model\'s elements', () => {
 
     test('a step that designates two elements makes what its ambiguous id may mean ambiguous', () => {
         const bound = bindSteps('j', ['a:e', 'b:e', 'c', 'd'], [step(['e', 'c', 'd'], 'many')]);
-        expect([...bound.ambiguous]).toEqual(['a:e', 'b:e']);
+        expect([...bound.ambiguous.keys()]).toEqual(['a:e', 'b:e']);
+    });
+
+    test('a step\'s tooltip says why the runner refuses it there, and nothing when it implements the element', () => {
+        const split = step(['e1', 'e2'], 'both');
+        const either = step(['x'], 'either');
+        const own = step(['e1'], 'own');
+        const bound = bindSteps('j', ['e1', 'e2', 'a:x', 'b:x'], [split, either, own]);
+        expect(stepProblem(bindingOf(bound, 'e2'), split)).toBe('Its ids designate e1, e2, so it implements none of them: write one step for each');
+        expect(stepProblem(bindingOf(bound, 'a:x'), either)).toBe('Its id "x" may mean a:x, b:x: use a longer id');
+        expect(stepProblem(bindingOf(bound, 'e1'), own)).toBeUndefined();
     });
 
     test('an override of a template\'s @support binds through its qualified id', () => {
@@ -134,9 +151,10 @@ describe('what an Outline row says', () => {
         expect(bound.steps.get('lib:Signoff:s')!.map(s => s.functionName)).toEqual(['sign']);
     });
 
-    const binding = (over: Partial<ElementBinding> = {}): ElementBinding => ({ steps: [], divergent: [], ambiguous: false, ...over });
+    const binding = (over: Partial<ElementBinding> = {}): ElementBinding => ({ steps: [], divergent: [], ambiguous: [], ...over });
     const one = step(['e'], 'tests_pass');
     const split = { step: step(['e', 'f'], 'both'), elements: ['e', 'f'] };
+    const unclear = { step: step(['x'], 'either'), id: 'x', elements: ['a:x', 'b:x'] };
 
     test.each([
         ['nothing before any library is checked', 'evidence', binding(), false, undefined],
@@ -146,13 +164,14 @@ describe('what an Outline row says', () => {
         ['that a required element has no step, with no binding at all', 'strategy', undefined, true, 'no step'],
         ['nothing for an optional element without one', 'conclusion', binding(), true, undefined],
         ['nothing for an @support, which is never run', 'support', binding(), true, undefined],
-        ['that a step\'s id is ambiguous, rather than no step', 'evidence', binding({ ambiguous: true }), true, 'ambiguous step id'],
-        ['that a step\'s id is ambiguous, for an optional element too', 'conclusion', binding({ ambiguous: true }), true, 'ambiguous step id'],
-        ['nothing about it before any library is checked', 'evidence', binding({ ambiguous: true }), false, undefined],
+        ['that a step\'s id is ambiguous, rather than no step', 'evidence', binding({ ambiguous: [unclear] }), true, 'ambiguous step id'],
+        ['that a step\'s id is ambiguous, for an optional element too', 'conclusion', binding({ ambiguous: [unclear] }), true, 'ambiguous step id'],
+        ['nothing about it before any library is checked', 'evidence', binding({ ambiguous: [unclear] }), false, undefined],
         ['that a step designates it along with others', 'evidence', binding({ divergent: [split] }), true, 'step for 2 elements'],
         ['that, though its own step implements it', 'evidence', binding({ steps: [one], divergent: [split] }), true, 'step for 2 elements'],
         ['that, for an optional element too', 'conclusion', binding({ divergent: [split] }), true, 'step for 2 elements'],
-        ['that, rather than an ambiguous id', 'evidence', binding({ divergent: [split], ambiguous: true }), true, 'step for 2 elements']
+        ['that, rather than an ambiguous id', 'evidence', binding({ divergent: [split], ambiguous: [unclear] }), true, 'step for 2 elements'],
+        ['that its own step has an ambiguous id', 'evidence', binding({ steps: [one], ambiguous: [unclear] }), true, 'ambiguous step id']
     ])('%s', (_case, kind, of, checked, note) => {
         expect(stepNote(kind as string, of as ElementBinding | undefined, checked as boolean)).toBe(note);
     });
