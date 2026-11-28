@@ -93,6 +93,26 @@ const add = <K, V>(map: Map<K, V[]>, key: K, value: V): void => {
 };
 
 /**
+ * What `step`'s ids designate among `exported` (the compiler's ids): the elements, by their id in
+ * the model (`local`), and the ids that may mean several, which designate none.
+ */
+function resolveIds(
+    step: LibraryStep,
+    modelName: string,
+    exported: readonly string[],
+    local: (id: string) => string
+): { elements: string[]; unclear: AmbiguousId[] } {
+    const designated = new Set<string>();
+    const unclear: AmbiguousId[] = [];
+    for (const id of step.ids) {
+        const found = candidates(id, modelName, exported).map(local);
+        if (found.length === 1) designated.add(found[0]);
+        else if (found.length > 1) unclear.push({ step, id, elements: found });
+    }
+    return { elements: [...designated], unclear };
+}
+
+/**
  * Which steps implement which of the model's elements, as the runner binds them, one to one.
  *
  * An element with two steps is reported by the runner (`V02E`), a step whose ids designate two
@@ -111,14 +131,7 @@ export function bindSteps(
     const ambiguous = new Map<string, AmbiguousId[]>();
     const contested = new Map<string, AmbiguousId[]>();
     for (const step of steps) {
-        const designated = new Set<string>();
-        const unclear: AmbiguousId[] = [];
-        for (const id of step.ids) {
-            const found = candidates(id, modelName, exported).map(local);
-            if (found.length === 1) designated.add(found[0]);
-            else if (found.length > 1) unclear.push({ step, id, elements: found });
-        }
-        const elements = [...designated];
+        const { elements, unclear } = resolveIds(step, modelName, exported, local);
         if (elements.length === 1) {
             add(bound, elements[0], step);
             // The runner refuses the id all the same, on the element the step binds.
