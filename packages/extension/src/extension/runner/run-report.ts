@@ -2,7 +2,7 @@
  * What a run concluded, as the Results view lists it. No VS Code, so it is tested.
  *
  * The input is jpipe-runner's JSON report (its `docs/report-schema.md`, jpipe-runner ADR-0011),
- * a versioned contract: within major version 1, fields are only added, so unknown fields are
+ * a versioned contract: within a major version, fields are only added, so unknown fields are
  * ignored and missing ones read as empty. The runner's text report is never parsed.
  *
  * The output is a list, not the argument's shape: an evidence may support several strategies, so
@@ -78,8 +78,12 @@ export interface RunReport {
     dataflow: string | null;
 }
 
-/** The report's major versions this reads: 1 is jpipe-runner 4.0's, 2 the releases after it. */
-const MAJORS: readonly string[] = ['1', '2'];
+/**
+ * The report's major versions this reads: 1 is jpipe-runner 4.0's, 2 the releases up to 4.5, 3
+ * from 4.6 on. 3 changed only the format of a diagnostic's `code` (`V04E` for `JP005`, its
+ * ADR-0040), which this shows as the runner wrote it and never reads.
+ */
+const MAJORS: readonly string[] = ['1', '2', '3'];
 /** How much of a produced value a row shows. */
 const VALUE_WIDTH = 80;
 
@@ -94,6 +98,10 @@ export const texts = (value: unknown): string[] => Array.isArray(value) ? value.
 const objects = (value: unknown): Record<string, unknown>[] => Array.isArray(value) ? value.filter(isObject) : [];
 const oneOf = <T extends string>(value: unknown, allowed: readonly T[]): T | undefined =>
     allowed.find(a => a === value);
+
+/** Major versions, as a sentence says them: `1`, `1 and 2`, `1, 2 and 3`. */
+export const versionList = (majors: readonly string[]): string =>
+    majors.length > 1 ? `${majors.slice(0, -1).join(', ')} and ${majors.at(-1)}` : majors.join('');
 
 function producedValue(raw: unknown): string {
     const value = raw as { value?: unknown; repr?: unknown } | null;
@@ -165,7 +173,7 @@ export function parseReport(content: string): { report: RunReport } | { problem:
     const version = text(raw.schema_version);
     const major = version.split('.')[0];
     if (!MAJORS.includes(major)) {
-        return { problem: `the runner's report is in version ${version || '(none)'}, and this extension reads versions ${MAJORS.join(' and ')}` };
+        return { problem: `the runner's report is in version ${version || '(none)'}, and this extension reads versions ${versionList(MAJORS)}` };
     }
     const verdict = oneOf(raw.verdict, ['pass', 'fail', 'skip', 'invalid', 'valid'] as const);
     if (!verdict) return { problem: 'the runner\'s report has no verdict' };
