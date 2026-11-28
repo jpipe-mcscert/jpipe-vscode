@@ -5,7 +5,7 @@ import { messageOf } from '../../shared/errors.js';
 import { cursorAt, type Model } from './models-tree.js';
 import { editorRange, sameFile, type ModelsView } from './models-view.js';
 import type { LibrariesView } from '../runner/libraries-view.js';
-import { bindSteps, stepLabel, stepNote, type Bindings, type LibraryStep } from '../runner/step-binding.js';
+import { bindSteps, bindingOf, stepLabel, stepNote, stepsUnder, type Bindings, type LibraryStep } from '../runner/step-binding.js';
 import {
     ELEMENT_COLORS,
     ELEMENT_ICONS,
@@ -29,7 +29,7 @@ type Row = Element | StepRow;
 
 const isStep = (row: Row): row is StepRow => 'step' in row;
 
-const NO_BINDINGS: Bindings = { steps: new Map(), ambiguous: new Set() };
+const NO_BINDINGS: Bindings = { steps: new Map(), divergent: new Map(), ambiguous: new Set() };
 
 /**
  * The jPipe activity's Outline: the elements of the model selected in Models.
@@ -150,7 +150,7 @@ export class ElementsView implements vscode.TreeDataProvider<Row>, vscode.Dispos
     }
 
     async getChildren(row?: Row): Promise<Row[]> {
-        if (row) return isStep(row) ? [] : (this.bindings.steps.get(row.id) ?? []).map(step => ({ element: row, step }));
+        if (row) return isStep(row) ? [] : stepsUnder(bindingOf(this.bindings, row.id)).map(step => ({ element: row, step }));
         await this.loader.loaded();
         setTimeout(() => void this.revealElementAtCursor(), 0);
         return this.elements ?? [];
@@ -173,7 +173,11 @@ export class ElementsView implements vscode.TreeDataProvider<Row>, vscode.Dispos
         item.resourceUri = library;
         item.iconPath = vscode.ThemeIcon.File;
         item.description = vscode.workspace.asRelativePath(library);
-        item.tooltip = `Implements ${element.id}\n${vscode.workspace.asRelativePath(library)}, line ${step.line + 1}`;
+        const divergent = bindingOf(this.bindings, element.id).divergent.find(d => d.step === step);
+        const binds = divergent
+            ? `Its ids designate ${divergent.elements.join(', ')}, so it implements none of them: write one step for each`
+            : `Implements ${element.id}`;
+        item.tooltip = `${binds}\n${vscode.workspace.asRelativePath(library)}, line ${step.line + 1}`;
         item.command = {
             command: 'vscode.open',
             title: 'Open',
@@ -183,16 +187,16 @@ export class ElementsView implements vscode.TreeDataProvider<Row>, vscode.Dispos
     }
 
     private elementItem(element: Element): vscode.TreeItem {
-        const steps = this.bindings.steps.get(element.id);
+        const binding = bindingOf(this.bindings, element.id);
         // Open by default: the steps are what a checked library is looked at for.
-        const item = new vscode.TreeItem(elementLabel(element), steps?.length
+        const item = new vscode.TreeItem(elementLabel(element), stepsUnder(binding).length
             ? vscode.TreeItemCollapsibleState.Expanded
             : vscode.TreeItemCollapsibleState.None);
         item.id = element.id;
         item.iconPath = new vscode.ThemeIcon(ELEMENT_ICONS[element.kind], new vscode.ThemeColor(ELEMENT_COLORS[element.kind]));
-        // In grey, only what is wrong: a required element no step implements, one with several, or one
-        // a step's ambiguous id may have meant.
-        item.description = stepNote(element.kind, steps, this.anyChecked, this.bindings.ambiguous.has(element.id));
+        // In grey, only what is wrong: a required element no step implements, one with several, one a
+        // step designates along with others, or one a step's ambiguous id may have meant.
+        item.description = stepNote(element.kind, binding, this.anyChecked);
         item.tooltip = `${element.kind === 'support' ? '@support' : element.kind} ${element.id}` +
             (element.label ? `\n${element.label}` : '') +
             (element.inheritedFrom ? `\nInherited from ${element.inheritedFrom.template}` : '');
