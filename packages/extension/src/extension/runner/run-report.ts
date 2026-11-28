@@ -7,7 +7,8 @@
  *
  * The output is a list, not the argument's shape: an evidence may support several strategies, so
  * a tree of supports would repeat it. Each element appears once, grouped by how it ended, and
- * says in words what it supports and what stopped it (jpipe-vscode ADR-VSC-0029).
+ * says what stopped it and its dataflow: what its step consumed and produced, with the values
+ * (jpipe-vscode ADR-VSC-0029). Where the argument goes next is the Run panel's drawing.
  */
 import type { LibraryStep } from './step-binding.js';
 import type { DataflowFlag } from './runner-invocation.js';
@@ -51,7 +52,6 @@ export interface ReportElement {
     id: string;
     label: string;
     kind: string;
-    supports: string[];
     status: Status;
     reason: string | null;
     blockedBy: string[];
@@ -59,9 +59,20 @@ export interface ReportElement {
     boundTo: string | null;
     observes: string[];
     consumes: string[];
-    /** Each produced variable, as text. */
+    /**
+     * What each parameter of its step receives: a variable, and the element whose step produced it,
+     * or null when it resolves to no single one. Empty in a report of version 1, which lacks it.
+     */
+    inputs: Input[];
+    /** Each produced variable, with its value as text. */
     produced: [name: string, value: string][];
     artifacts: Artifact[];
+}
+
+export interface Input {
+    parameter: string;
+    variable: string;
+    producedBy: string | null;
 }
 
 export interface RunReport {
@@ -105,8 +116,17 @@ export const versionList = (majors: readonly string[]): string =>
 
 function producedValue(raw: unknown): string {
     const value = raw as { value?: unknown; repr?: unknown } | null;
-    const shown = typeof value?.repr === 'string' ? value.repr : JSON.stringify(value?.value ?? null);
-    return shown.length > VALUE_WIDTH ? `${shown.slice(0, VALUE_WIDTH - 1)}…` : shown;
+    return typeof value?.repr === 'string' ? value.repr : JSON.stringify(value?.value ?? null);
+}
+
+/** A value as a row's label shows it, cut to `VALUE_WIDTH`; the tooltip has it whole. */
+const shortened = (value: string): string => value.length > VALUE_WIDTH ? `${value.slice(0, VALUE_WIDTH - 1)}…` : value;
+
+function inputs(raw: unknown): Input[] {
+    if (!isObject(raw)) return [];
+    return Object.entries(raw).flatMap(([parameter, input]) => isObject(input) && typeof input.variable === 'string'
+        ? [{ parameter, variable: input.variable, producedBy: textOrNull(input.produced_by) }]
+        : []);
 }
 
 function traceback(t: unknown): Traceback | null {
@@ -130,7 +150,6 @@ export function parseElement(e: Record<string, unknown>): ReportElement {
         id: text(e.id),
         label: text(e.label),
         kind: text(e.kind),
-        supports: texts(e.supports),
         status: oneOf(e.status, ['pass', 'fail', 'skip'] as const) ?? null,
         reason: textOrNull(e.reason),
         blockedBy: texts(e.blocked_by),
@@ -138,6 +157,7 @@ export function parseElement(e: Record<string, unknown>): ReportElement {
         boundTo: textOrNull(e.bound_to),
         observes: texts(e.observes),
         consumes: texts(e.consumes),
+        inputs: inputs(e.inputs),
         produced: Object.entries((e.produced ?? {}) as Record<string, unknown>)
             .map(([name, value]) => [name, producedValue(value)]),
         artifacts: objects(e.artifacts).map(a => ({
@@ -192,7 +212,7 @@ export function parseReport(content: string): { report: RunReport } | { problem:
 export type RowIcon =
     | 'pass' | 'fail' | 'skip' | 'not-run'
     | 'error' | 'warning' | 'info' | 'fix' | 'frame'
-    | 'step' | 'file' | 'missing-file' | 'value' | 'consumes' | 'supports' | 'blocked'
+    | 'step' | 'file' | 'missing-file' | 'value' | 'consumes' | 'blocked'
     | 'running' | 'waiting' | 'stopped';
 
 /** A row of the Results view. */
@@ -404,22 +424,22 @@ interface RowExtras {
 
 function elementRow(e: ReportElement, report: RunReport, extras: RowExtras = {}): ResultRow {
     const id = `element/${e.id}`;
-    const labelOf = (other: string): string =>
-        report.elements.find(x => x.id === other)?.label || extras.labels?.get(other) || other;
-    const link = (role: 'supports' | 'blocked', says: string) => (other: string, i: number): ResultRow => ({
-        // By position: a report that names an element twice must not give two rows one id.
-        id: `${id}/${role}${i}`,
-        label: labelOf(other),
-        description: says,
-        tooltip: other,
-        icon: role,
-        children: [],
-        goTo: `element/${other}`
-    });
+    const elementOf = (other: string): ReportElement | undefined => report.elements.find(x => x.id === other);
+    const labelOf = (other: string): string => elementOf(other)?.label || extras.labels?.get(other) || other;
 
     const problems = report.diagnostics.filter(d => d.element === e.id);
     const children: ResultRow[] = problems.map((d, i) => diagnosticRow(`${id}/diagnostic${i}`, d));
-    children.push(...e.blockedBy.map(link('blocked', 'stopped it')));
+    children.push(...e.blockedBy.map((other, i): ResultRow => ({
+        // By position: a report that names an element twice must not give two rows one id.
+        id: `${id}/blocked${i}`,
+        label: labelOf(other),
+        description: 'stopped it',
+        tooltip: other,
+        icon: 'blocked',
+        children: [],
+        goTo: `element/${other}`
+    })));
+    children.push(...dataflowRows(id, e, elementOf, labelOf));
     if (e.boundTo) {
         children.push({ id: `${id}/step`, label: e.boundTo, description: 'step', icon: 'step', children: [], step: e.boundTo });
     }
@@ -430,13 +450,6 @@ function elementRow(e: ReportElement, report: RunReport, extras: RowExtras = {})
         children.push(...e.observes.map((path, i): ResultRow =>
             ({ id: `${id}/observes${i}`, label: path, description: 'observes', icon: 'file', children: [] })));
     }
-    children.push(
-        ...e.consumes.map((name, i): ResultRow =>
-            ({ id: `${id}/consumes${i}`, label: name, description: 'consumes', icon: 'consumes', children: [] })),
-        ...e.produced.map(([name, value]): ResultRow =>
-            ({ id: `${id}/produced/${name}`, label: `${name} = ${value}`, description: 'produced', icon: 'value', children: [] })),
-        ...e.supports.map(link('supports', 'supports'))
-    );
 
     const note = e.blockedBy.length > 0 ? `stopped by ${e.blockedBy.map(labelOf).join(', ')}` : e.reason;
     const took = extras.durations?.get(e.id);
@@ -449,6 +462,49 @@ function elementRow(e: ReportElement, report: RunReport, extras: RowExtras = {})
         expanded: e.status === 'fail' || (e.status === null && problems.length > 0),
         children
     };
+}
+
+/**
+ * What an element's step consumed, each with the value it received and the element that produced
+ * it, which a click goes to; then what it produced, with the values. A value is in its row's label,
+ * cut, and whole in its tooltip. A consumed variable has no value when its producer did not
+ * produce it, did not run yet, or is not known (a report of version 1 does not say).
+ */
+function dataflowRows(
+    id: string,
+    e: ReportElement,
+    elementOf: (other: string) => ReportElement | undefined,
+    labelOf: (other: string) => string
+): ResultRow[] {
+    const consumed = e.inputs.length > 0
+        ? e.inputs
+        : e.consumes.map((variable): Input => ({ parameter: variable, variable, producedBy: null }));
+    const rows = consumed.map((input, i): ResultRow => {
+        const from = input.producedBy;
+        const value = from === null ? undefined : elementOf(from)?.produced.find(([name]) => name === input.variable)?.[1];
+        const receives = input.parameter === input.variable ? input.variable : `${input.parameter} ← ${input.variable}`;
+        return {
+            id: `${id}/consumes${i}`,
+            label: value === undefined ? receives : `${receives} = ${shortened(value)}`,
+            description: from === null ? 'consumed' : `consumed · from ${labelOf(from)}`,
+            tooltip: [
+                `${input.parameter} receives ${input.variable}${from === null ? '' : ` from ${from}`}`,
+                value
+            ].filter(Boolean).join('\n'),
+            icon: 'consumes',
+            children: [],
+            ...(from === null ? {} : { goTo: `element/${from}` })
+        };
+    });
+    rows.push(...e.produced.map(([name, value]): ResultRow => ({
+        id: `${id}/produced/${name}`,
+        label: `${name} = ${shortened(value)}`,
+        description: 'produced',
+        tooltip: `${name}\n${value}`,
+        icon: 'value',
+        children: []
+    })));
+    return rows;
 }
 
 function elementIcon(e: ReportElement, problems: readonly ReportDiagnostic[]): RowIcon {

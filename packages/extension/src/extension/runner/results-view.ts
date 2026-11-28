@@ -28,7 +28,6 @@ const ICONS: Readonly<Record<RowIcon, [codicon: string, colour?: string]>> = {
     'missing-file': ['warning', 'list.warningForeground'],
     'value': ['symbol-variable'],
     'consumes': ['arrow-right'],
-    'supports': ['arrow-up'],
     'blocked': ['circle-slash'],
     'running': ['loading~spin'],
     // Not `not-run`'s circle: waiting for its turn is not having been left out of a run.
