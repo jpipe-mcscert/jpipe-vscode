@@ -42,7 +42,7 @@ const ANSWER: ModelContentsAnswer = {
         { id: 's', kind: 'strategy', label: 'Check', location: at(APP, 4) },
         { id: 'Signoff:c', kind: 'conclusion', label: 'Signed', location: at(LIB, 1), declaredIn: 'Signoff' },
         { id: 'Signoff:slot', kind: 'abstract-support', label: 'Slot', location: at(LIB, 2), declaredIn: 'Signoff' },
-        { id: 'unified_0', kind: 'evidence', label: 'Shared', location: at(LIB, 5), declaredIn: 'a', merged: true },
+        { id: 'unified_0', kind: 'evidence', label: 'Shared', location: at(LIB, 5), declaredIn: 'a', merged: true, aliases: ['a:e', 'b:e'] },
         { id: 'assembleConclusion', kind: 'conclusion' }
     ] satisfies ContentsRow[]
 };
@@ -85,6 +85,9 @@ describe('the model\'s elements', () => {
         expect(list.elements[2]).toMatchObject({ declaredIn: 'Signoff', location: { uri: LIB } });
         expect(list.elements[4].merged).toBe(true);
         expect(list.elements[5].location).toBeUndefined();
+        // The ids a step may bind a merged element by, as the compiler exports them.
+        expect(list.elements[4].aliases).toEqual(['a:e', 'b:e']);
+        expect(list.elements[0].aliases).toBeUndefined();
     });
 
     test('say when the server cannot vouch for the list whole', async () => {

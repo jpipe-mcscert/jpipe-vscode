@@ -159,7 +159,7 @@ export class ElementsView implements vscode.TreeDataProvider<Row>, vscode.Dispos
     private bind(): void {
         this.anyChecked = this.libraries.checkedLibraries().length > 0;
         this.bindings = this.model && this.elements
-            ? bindSteps(this.model.name, this.elements.map(e => e.id), this.libraries.checkedSteps())
+            ? bindSteps(this.model.name, this.elements, this.libraries.checkedSteps())
             : NO_BINDINGS;
     }
 

@@ -41,6 +41,8 @@ export interface Element {
     declaredIn?: string;
     /** Merged by an operator from several elements; `location` is one of theirs. */
     merged?: boolean;
+    /** The ids merged into it, which the compiler exports as its aliases, and a step may bind it by. */
+    aliases?: readonly string[];
 }
 
 /** A model's elements, and whether they are all of them. */
@@ -63,7 +65,8 @@ function elementOf(row: ContentsRow): Element {
         kind: row.kind === 'abstract-support' ? 'support' : row.kind,
         ...(row.location ? { location: { uri: row.location.uri, range: row.location.range, selection: row.location.selection } } : {}),
         ...(row.declaredIn === undefined ? {} : { declaredIn: row.declaredIn }),
-        ...(row.merged ? { merged: true } : {})
+        ...(row.merged ? { merged: true } : {}),
+        ...(row.aliases?.length ? { aliases: [...row.aliases] } : {})
     };
 }
 

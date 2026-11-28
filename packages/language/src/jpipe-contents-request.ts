@@ -13,7 +13,7 @@ import type { CancellationToken } from 'vscode-languageserver-protocol';
 import type { Position, Range } from 'vscode-languageserver-types';
 import { isJustification, isTemplate, isUnit, type Justification, type Template } from './generated/ast.js';
 import type { JpipeServices } from './jpipe-module.js';
-import { listedIn } from './jpipe-model-contents.js';
+import { aliasesIn, listedIn } from './jpipe-model-contents.js';
 import type { ElementKind, ModelElement } from './jpipe-utils.js';
 
 /** Which model: by its file and name, and a position in its name for a file declaring two of that name. */
@@ -35,6 +35,11 @@ export interface ContentsRow {
     readonly declaredIn?: string;
     /** Merged by an operator from several elements: `location` is one of theirs. */
     readonly merged?: true;
+    /**
+     * The ids merged into it, in the model asked about, along the whole chain of merges: what the
+     * compiler exports as its aliases, by which jpipe-runner binds a step to it too.
+     */
+    readonly aliases?: readonly string[];
 }
 
 export interface ModelContentsAnswer {
@@ -78,7 +83,8 @@ export async function modelContentsIn(
     const model = modelIn(document, params);
     if (!model) return null;
     const contents = await services.references.ModelContents.contentsOf(model, '', document);
-    const rows = listedIn(contents).map(entry => rowOf(entry, model));
+    const aliases = aliasesIn(contents);
+    const rows = listedIn(contents).map(entry => rowOf(entry, model, aliases.get(entry.id)));
     return {
         complete: contents.kind === 'elements',
         elements: [...rows.filter(row => row.declaredIn === undefined && row.location), ...rows.filter(row => row.declaredIn !== undefined || !row.location)]
@@ -100,7 +106,7 @@ function modelIn(document: LangiumDocument, { name, position }: Pick<ModelConten
 const before = (a: Position, b: Position): boolean =>
     a.line < b.line || (a.line === b.line && a.character < b.character);
 
-function rowOf(entry: ModelElement, model: Justification | Template): ContentsRow {
+function rowOf(entry: ModelElement, model: Justification | Template, aliases: readonly string[] | undefined): ContentsRow {
     const declaration = entry.element;
     const owner = declaration && AstUtils.getContainerOfType(declaration, (node): node is Justification | Template =>
         isJustification(node) || isTemplate(node));
@@ -117,6 +123,7 @@ function rowOf(entry: ModelElement, model: Justification | Template): ContentsRo
             }
         } : {}),
         ...(owner && owner !== model ? { declaredIn: owner.id } : {}),
-        ...(entry.merged ? { merged: true } : {})
+        ...(entry.merged ? { merged: true } : {}),
+        ...(aliases?.length ? { aliases } : {})
     };
 }

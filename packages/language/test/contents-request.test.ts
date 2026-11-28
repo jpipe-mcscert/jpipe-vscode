@@ -134,6 +134,22 @@ describe('a model built on a composition', () => {
         expect(row(answer, 'assembleConclusion').label).toBeUndefined();
     });
 
+    test('gives what its operator merged every id merged into it, along the whole chain, as the compiler exports them', async () => {
+        // `jpipe process -f json -m detailed` on refine.jd gives its hook these aliases, qualified by `detailed:`.
+        const document = await open('refine.jd');
+        const detailed = await contents(document, 'detailed');
+        expect([...row(detailed, 'hook').aliases!].sort()).toEqual(
+            ['all:both:a:e', 'all:both:b:e', 'all:both:unified_0', 'all:d:e', 'all:unified_0', 'first_part:c']);
+        const all = await contents(document, 'all');
+        expect([...row(all, 'unified_0').aliases!].sort()).toEqual(['both:a:e', 'both:b:e', 'both:unified_0', 'd:e']);
+        expect(row(all, 'assembleConclusion').aliases).toBeUndefined();
+    });
+
+    test('gives no aliases below it, as the compiler exports none there', async () => {
+        const answer = await contents(await open('refine.jd'), 'ready');
+        expect(answer.elements.filter(r => r.aliases)).toEqual([]);
+    });
+
     test('below it, still lists its own elements first', async () => {
         const answer = await contents(await open('refine.jd'), 'ready');
         expect(answer.elements[0]).toMatchObject({ id: 'pattern:abs2', kind: 'evidence', label: 'Second part checklist' });

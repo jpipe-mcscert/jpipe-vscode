@@ -97,10 +97,13 @@ holds:
   them: `textDocument/documentSymbol` places symbols in one file, and a model's elements are
   declared in several. The client asks `jpipe/modelContents` with the model's file and name, and
   the server answers from `contentsOf` (`jpipe-contents-request.ts`): each element under its id,
-  with its kind and label, where it is declared and by which model, whether an operator merged it,
-  and whether the list is whole. The activity's Outline lists those rows, and the Run panel opens an
-  element where its row says. Neither reads an `implements` chain or binds an override itself, and
-  a partial list is asked for again when its file is checked again, which a report arriving causes.
+  with its kind and label, where it is declared and by which model, whether an operator merged it
+  and the ids merged into it along the whole chain of merges (the aliases the compiler exports, by
+  which jpipe-runner binds a step too), and whether the list is whole. The activity's Outline lists
+  those rows and binds the checked libraries' steps to them, and the Run panel opens an element
+  where its row says. Neither reads an `implements` chain, binds an override or follows an alias
+  itself, and a partial list is asked for again when its file is checked again, which a report
+  arriving causes.
 - ***Cannot tell* is the answer whenever the compiler cannot give one:** no compiler, one older
   than 4.0.0, a model it did not build whole, a file edited since, a request that fails, or a
   report still on its way. A rule given that
