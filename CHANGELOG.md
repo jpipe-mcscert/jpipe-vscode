@@ -1,6 +1,6 @@
 ## Changelog
 
-### v2.1.1 (Unreleased)
+### v2.2.0 (Unreleased)
 - Leader: Sébastien Mosser
   - Bug Fixes:
     - **Runs work with jpipe-runner 4.6.** jpipe-runner 4.6.0 writes its report and its progress in new versions, which the extension refused: the Results view said it could not read the report, and the Run panel stopped following the run as soon as it started. Both are read again, and older jpipe-runner releases still work as before. Problems now show the runner's new codes, such as `V04E` for an evidence or a strategy without a step, whose letters say when the runner found the problem (loading the model, importing the libraries, validation, or running a step) and how serious it is (#148)
