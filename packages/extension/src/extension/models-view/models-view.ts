@@ -81,6 +81,12 @@ export class ModelsView implements vscode.TreeDataProvider<TreeNode>, vscode.Dis
      * window would move the selection off the row just clicked.
      */
     private selectedKey: string | undefined;
+    /**
+     * Whether a cursor at this place keeps the current model: it is in an element the current
+     * model's Outline lists, declared in another model, as an element of a composed or inherited
+     * model is. Opening it from the Outline must not make its own model the current one.
+     */
+    private keepsCurrent: ((uri: vscode.Uri, position: vscode.Position) => boolean) | undefined;
     /** When this view was made, as the extension activated: what the first listing is timed from. */
     private readonly createdAt = performance.now();
     /** Whether the models have been listed once: only the first listing is timed at info. */
@@ -323,6 +329,11 @@ export class ModelsView implements vscode.TreeDataProvider<TreeNode>, vscode.Dis
         return node?.type === 'model' ? node.model : undefined;
     }
 
+    /** `keeps` says where a cursor keeps the current model rather than select the one it is in. */
+    keepCurrentWhen(keeps: (uri: vscode.Uri, position: vscode.Position) => boolean): void {
+        this.keepsCurrent = keeps;
+    }
+
     /** Open the file declaring a model with the cursor on its name. */
     async openModel(target: ModelNode | Model): Promise<void> {
         const model = 'model' in target ? target.model : target;
@@ -332,7 +343,8 @@ export class ModelsView implements vscode.TreeDataProvider<TreeNode>, vscode.Dis
     }
 
     /**
-     * Select the model the cursor is in, the way the Explorer selects the active file.
+     * Select the model the cursor is in, the way the Explorer selects the active file, unless the
+     * cursor is in an element the current model lists (`keepCurrentWhen`).
      *
      * Never takes focus — it follows the editor, it does not compete with it — and does nothing
      * while the view is hidden, because revealing would open the jPipe activity on every cursor
@@ -344,6 +356,7 @@ export class ModelsView implements vscode.TreeDataProvider<TreeNode>, vscode.Dis
         const inFile = this.models.filter(m => sameFile(m.uri, editor.document.uri));
         const model = modelAtLine(inFile, editor.selection.active.line);
         if (!model || this.selectedKey === model.key || showsModel(this.view.selection[0], model.key)) return;
+        if (this.current && this.keepsCurrent?.(editor.document.uri, editor.selection.active)) return;
         const node = nodeForModel(this.tree, model.key);
         if (!node) return;
         try {

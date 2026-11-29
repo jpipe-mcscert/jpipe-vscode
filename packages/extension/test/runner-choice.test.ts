@@ -13,6 +13,7 @@ import {
     fixLabel,
     installLocalCommands,
     isChosenRelease,
+    isSameRelease,
     parseCommit,
     parseProbe,
     runnablePython,
@@ -124,6 +125,21 @@ describe('a chosen release', () => {
         expect(fixLabel(status)).toBe('Switch to jpipe-runner 4.5.0 with uv');
         expect(fixConsequences(status)).toContain('uv will update pyproject.toml and uv.lock.');
         expect(addRunnerCommand('uv', 'jpipe-runner==4.5.0').args).toEqual(['add', '--dev', 'jpipe-runner==4.5.0']);
+    });
+
+    test('a release written short is the one pip installs for it', () => {
+        expect(environmentStatus({ python: VENV }, probe({ runnerVersion: '4.5.0' }), 'same', undefined, '4.5').kind).toBe('ready');
+        expect(isSameRelease('4.5.0', '4')).toBe(false);
+        expect(isSameRelease('4.0.0', '4')).toBe(true);
+        // A development build is no release chosen, whatever its numbers.
+        expect(isSameRelease('4.6.0.dev0', '4.6.0')).toBe(false);
+        expect(releaseItems([{ version: '4.5.0' }], { chosen: '4.5', installed: '4.5.0' })[1].description).toContain('installed, chosen');
+    });
+
+    test('a copy installed by hand in a managed project is left alone, whatever release is chosen', () => {
+        const status = environmentStatus({ python: VENV, manager: 'Poetry' },
+            probe({ runnerVersion: '4.6.0.dev0', localSource: '/src/jpipe-runner' }), 'same', undefined, '4.5.0');
+        expect(status.kind).toBe('ready');
     });
 
     test('the release the environment has already, or no runner at all, is not a change of release', () => {

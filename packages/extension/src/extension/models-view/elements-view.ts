@@ -103,6 +103,13 @@ export class ElementsView implements vscode.TreeDataProvider<Row>, vscode.Dispos
         this.view = vscode.window.createTreeView(ELEMENTS_VIEW_ID, { treeDataProvider: this });
         this.model = models.currentModel;
 
+        // An element opened from here, declared in a model this one inherits or is built from, keeps
+        // this model current while the cursor is in it.
+        models.keepCurrentWhen((uri, position) => (this.list?.elements ?? []).some(element =>
+            element.declaredIn !== undefined && element.location !== undefined && sameFile(element.location.uri, uri) &&
+            new vscode.Range(element.location.range.start.line, element.location.range.start.character,
+                element.location.range.end.line, element.location.range.end.character).contains(position)));
+
         this.disposables.push(
             this.view,
             this.changeEmitter,
@@ -132,6 +139,11 @@ export class ElementsView implements vscode.TreeDataProvider<Row>, vscode.Dispos
             ...this.watchObserved(),
             this.view.onDidChangeVisibility(e => {
                 if (e.visible && this.loader.isStale) this.refresh();
+                // A file outside the workspace is not watched: it is checked again when it can be seen.
+                else if (e.visible) void this.check();
+            }),
+            vscode.window.onDidChangeWindowState(state => {
+                if (state.focused && this.view.visible) void this.check();
             }),
             vscode.window.onDidChangeTextEditorSelection(e => {
                 if (e.textEditor === vscode.window.activeTextEditor) void this.revealElementAtCursor();
@@ -189,17 +201,21 @@ export class ElementsView implements vscode.TreeDataProvider<Row>, vscode.Dispos
             ? bindSteps(this.model.name, this.elements, this.libraries.checkedSteps())
             : NO_BINDINGS;
         const pathOf = (uri: string): string => vscode.Uri.parse(uri).fsPath;
+        // What was checked is kept: the watcher, the view coming back and the window regaining
+        // focus check again, so a refresh of the model does not walk every glob anew.
+        const known = new Map([...this.observed.values()].flat().map(row => [row.observed.item.key, row.observed.state]));
         this.observed = new Map((this.elements ?? []).map(element => [
             element.id,
-            observedBy(this.bindings.steps.get(element.id) ?? [], pathOf).map(item => ({ element, observed: { item } }))
+            observedBy(this.bindings.steps.get(element.id) ?? [], pathOf).map(item => ({ element, observed: { item, state: known.get(item.key) } }))
         ]));
-        void this.check();
+        void this.check(true);
     }
 
-    /** Check on disk what every element observes, then show it. */
-    private async check(): Promise<void> {
+    /** Check on disk what every element observes (only what is not checked yet, when `newOnly`), then show it. */
+    private async check(newOnly = false): Promise<void> {
         const check = ++this.checks;
-        const rows = [...this.observed.values()].flat();
+        const rows = [...this.observed.values()].flat().filter(row => !newOnly || row.observed.state === undefined);
+        if (rows.length === 0) return;
         const states = await Promise.all(rows.map(row => checkItem(row.observed.item).catch((): undefined => undefined)));
         if (check !== this.checks) return;
         rows.forEach((row, i) => { row.observed.state = states[i]; });
@@ -268,7 +284,10 @@ export class ElementsView implements vscode.TreeDataProvider<Row>, vscode.Dispos
         const receives = item.parameters.length ? `${item.parameters.join(', ')} ← ` : '';
         row_.tooltip = `${receives}${shown}${says ? `\n${says}` : ''}`;
         const file = (item.kind === 'file' && !item.glob) || item.kind === 'json' ? item.path : undefined;
-        if (file && (state?.state === 'found' || state?.state === 'value' || (state?.state === 'missing' && state.reason !== 'not found'))) {
+        // A file that is there opens, a JSON one too when its value cannot be read: what is wrong is in it.
+        const opens = state?.state === 'found' || state?.state === 'value' ||
+            (item.kind === 'json' && state?.state === 'missing' && state.reason !== 'not found' && state.reason !== 'not a file');
+        if (file && opens) {
             row_.command = { command: 'vscode.open', title: 'Open', arguments: [vscode.Uri.file(file)] };
         }
         return row_;

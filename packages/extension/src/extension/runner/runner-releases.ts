@@ -2,7 +2,7 @@
  * The jpipe-runner releases a workspace can choose from, as PyPI lists them, and how the picker
  * shows them. No VS Code, so it is tested (jpipe-vscode ADR-VSC-0004, ADR-VSC-0036).
  */
-import { MIN_RUNNER } from './python-environment.js';
+import { MIN_RUNNER, isSameRelease } from './python-environment.js';
 import { formatRelease, meetsMinimum, RUNNER_FEATURES } from '../requirements.js';
 
 /** PyPI's JSON API for jpipe-runner: every release, with its files. */
@@ -81,8 +81,8 @@ export function releaseItems(releases: readonly RunnerRelease[], now: { installe
     return [none, ...releases.map((release, i) => {
         const marks = [
             i === 0 ? 'newest' : undefined,
-            release.version === now.installed ? 'installed' : undefined,
-            release.version === now.chosen ? 'chosen' : undefined
+            now.installed !== undefined && isSameRelease(release.version, now.installed) ? 'installed' : undefined,
+            now.chosen !== undefined && isSameRelease(release.version, now.chosen) ? 'chosen' : undefined
         ].filter(Boolean);
         const detail = [
             release.date ? `Published ${release.date}` : undefined,

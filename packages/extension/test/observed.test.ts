@@ -47,18 +47,26 @@ describe('what a step observes', () => {
         expect(listed.map(i => [i.kind, i.parameters])).toEqual([['file', ['a', 'b']], ['env', ['ci']]]);
     });
 
+    // jpipe-runner's `_checked` and `_canonical`, in `observables.py`.
     test.each([
-        ['/etc/hosts', false, 'an absolute path'],
-        ['src/', false, 'a directory'],
-        ['build/**.xml', true, '"**" inside a name'],
-        ['build/*/../x.xml', true, '".." after a wildcard']
-    ])('%s is refused, as jpipe-runner refuses it', (written, glob, says) => {
-        expect(refusal(written, glob)).toContain(says);
+        ['', 'an empty path'],
+        ['/etc/hosts', 'an absolute path'],
+        ['C:/logs/a.log', 'an absolute path'],
+        ['src/', 'a directory'],
+        ['build\\', 'a directory'],
+        ['.', 'a directory'],
+        ['build/..', 'a directory'],
+        ['../..', 'a directory'],
+        ['build/**.xml', '"**" inside a name'],
+        ['build/*/../x.xml', '".." after a wildcard']
+    ])('%j is refused, as jpipe-runner refuses it', (written, says) => {
+        expect(refusal(written)).toContain(says);
     });
 
     test('a path the runner takes is not refused', () => {
-        expect(refusal('../shared/*.yml', true)).toBeUndefined();
-        expect(refusal('build/**/*.xml', true)).toBeUndefined();
+        expect(refusal('../shared/*.yml')).toBeUndefined();
+        expect(refusal('build/**/*.xml')).toBeUndefined();
+        expect(refusal('./build/../CHANGELOG.md')).toBeUndefined();
     });
 });
 

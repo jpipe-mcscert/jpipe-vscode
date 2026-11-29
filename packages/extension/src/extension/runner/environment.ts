@@ -376,6 +376,11 @@ export class RunnerEnvironment implements vscode.Disposable {
         return vscode.workspace.getConfiguration('jpipe', this.folder?.uri).get<T>(name, fallback) ?? fallback;
     }
 
+    /** Whether runs use a runner command named in the settings: no environment, and no release, is jPipe's to manage. */
+    get usesCommand(): boolean {
+        return this.mode !== 'workspace';
+    }
+
     /** Whether development mode is on: runs then use a local jpipe-runner rather than a release. */
     get development(): boolean {
         return this.mode === 'workspace' && this.setting<boolean>(DEVELOPMENT_SETTING, false) === true;

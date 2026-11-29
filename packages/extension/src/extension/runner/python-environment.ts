@@ -315,10 +315,23 @@ export function environmentStatus(
     if (probe.runnerVersion !== undefined && !isRunnerRecentEnough(probe.runnerVersion)) {
         return { kind: 'missing-runner', python, ...managed, outdated: probe.runnerVersion };
     }
-    if (release !== undefined && probe.runnerVersion !== undefined && probe.runnerVersion !== release) {
+    // A copy installed by hand in a managed project is the user's arrangement too: no release is its.
+    if (release !== undefined && probe.localSource === undefined && probe.runnerVersion !== undefined && !isSameRelease(probe.runnerVersion, release)) {
         return { kind: 'other-release', python, ...managed, installed: probe.runnerVersion, wanted: release };
     }
     return selected;
+}
+
+/**
+ * Whether the installed `version` is the release `chosen`, as pip reads `jpipe-runner==chosen`:
+ * `4.5` is `4.5.0`. A pre-release or development build (`4.6.0.dev0`) is no release chosen.
+ */
+export function isSameRelease(version: string, chosen: string): boolean {
+    const released = /^\d+(\.\d+)*$/;
+    if (!released.test(version) || !released.test(chosen)) return false;
+    const a = version.split('.').map(Number);
+    const b = chosen.split('.').map(Number);
+    return Array.from({ length: Math.max(a.length, b.length) }, (_, i) => (a[i] ?? 0) === (b[i] ?? 0)).every(Boolean);
 }
 
 /**

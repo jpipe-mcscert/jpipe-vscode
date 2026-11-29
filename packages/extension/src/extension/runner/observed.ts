@@ -41,19 +41,27 @@ export type ObservedState =
 
 const GLOB_CHARACTERS = /[*?[]/;
 
-/** Why jpipe-runner refuses the written path `written` when it imports the library, if it does. */
-export function refusal(written: string, glob: boolean): string | undefined {
-    if (path.posix.isAbsolute(written) || path.win32.isAbsolute(written)) {
+/**
+ * Why jpipe-runner refuses the written path `written` when it imports the library, if it does: a
+ * port of its `_checked` and `_canonical` (`observables.py`), in its words.
+ */
+export function refusal(written: string): string | undefined {
+    if (written.trim() === '') return 'an empty path, which jpipe-runner refuses: paths are non-empty strings';
+    if (written.startsWith('/') || written.startsWith('\\') || /^[A-Za-z]:/.test(written)) {
         return 'an absolute path, which jpipe-runner refuses: a path is relative to the library\'s file';
     }
-    if (written.endsWith('/')) return 'a directory, which jpipe-runner refuses: observe the files it holds, with a glob such as "src/**/*"';
-    if (!glob) return undefined;
-    const segments = written.split('/');
-    if (segments.some(segment => segment.includes('**') && segment !== '**')) {
+    const directory = `a directory, which jpipe-runner refuses: observe the files it holds, with a glob such as ${JSON.stringify(`${written.replace(/[/\\]+$/, '')}/**/*`)}`;
+    if (written.endsWith('/') || written.endsWith('\\')) return directory;
+    if (written.replace(/\\/g, '/').split('/').some(part => part.includes('**') && part !== '**')) {
         return 'a "**" inside a name, which jpipe-runner refuses: "**" matches any depth only as a whole part of a path';
     }
-    const firstWild = segments.findIndex(segment => GLOB_CHARACTERS.test(segment));
-    if (segments.slice(firstWild).includes('..')) return 'a ".." after a wildcard, which jpipe-runner refuses';
+    const parts = written.split('/');
+    const first = parts.findIndex(part => GLOB_CHARACTERS.test(part));
+    const wild = first < 0 ? parts.length : first;
+    if (parts.slice(wild).includes('..')) return 'a ".." after a wildcard, which jpipe-runner refuses';
+    const literal = path.posix.normalize(parts.slice(0, wild).join('/') || '.');
+    const kept = [...(literal === '.' ? [] : literal.split('/')), ...parts.slice(wild).filter(part => part !== '' && part !== '.')];
+    if (kept.length === 0 || kept.at(-1) === '..') return directory;
     return undefined;
 }
 
@@ -83,12 +91,12 @@ function itemOf(observed: Observed, libraryPath: string): ObservedItem {
     switch (observed.kind) {
         case 'file': {
             const glob = GLOB_CHARACTERS.test(observed.path);
-            const refused = refusal(observed.path, glob);
+            const refused = refusal(observed.path);
             const at = refused ? observed.path : resolved(libraryPath, observed.path);
             return { key: `file:${libraryPath}>${at}`, parameters: [], kind: 'file', path: at, glob, ...(refused ? { refused } : {}) };
         }
         case 'json': {
-            const refused = refusal(observed.path, false)
+            const refused = refusal(observed.path)
                 ?? (GLOB_CHARACTERS.test(observed.path) ? 'a glob, which a JSON value cannot be read from: it names one file' : undefined);
             const at = refused ? observed.path : resolved(libraryPath, observed.path);
             return {
@@ -146,7 +154,9 @@ const PRUNED = new Set(['.git', 'node_modules']);
 export async function globMatches(globPath: string): Promise<{ files: string[]; more: boolean }> {
     const names = globPath.split(path.sep).join('/').split('/');
     const firstWild = names.findIndex(name => GLOB_CHARACTERS.test(name));
-    const anchor = names.slice(0, firstWild).join('/') || '/';
+    // A bare drive (`C:`) names the drive's current directory to readdir: its root is `C:/`.
+    const literal = names.slice(0, firstWild).join('/');
+    const anchor = literal === '' ? '/' : /^[A-Za-z]:$/.test(literal) ? `${literal}/` : literal;
     const pattern = names.slice(firstWild);
     const deep = pattern.includes('**');
     const files: string[] = [];

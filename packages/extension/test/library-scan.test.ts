@@ -225,6 +225,13 @@ describe('what a step observes', () => {
         ]);
     });
 
+    test('imported from the module that defines them', () => {
+        expect(observes('@evidence("e", observes={"log": File("a.log")})',
+            'from jpipe_runner import evidence\nfrom jpipe_runner.observables import File')).toEqual([
+            { parameter: 'log', kind: 'file', path: 'a.log' }
+        ]);
+    });
+
     test('spread over lines, with a comment, and adjacent literals joined', () => {
         expect(observes(`@evidence(
     "e",

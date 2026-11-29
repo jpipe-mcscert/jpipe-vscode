@@ -220,6 +220,10 @@ function readImports(lines: readonly Token[][]): Imports {
         if (isName(tokens[0], 'from') && isName(tokens[1], RUNNER_MODULE) && isName(tokens[2], 'import')) {
             readNamesImported(tokens.slice(3), imports);
         }
+        // The observables are also importable from the module that defines them.
+        if (isName(tokens[0], 'from') && isName(tokens[1], RUNNER_MODULE) && isOp(tokens[2], '.') && isName(tokens[3], 'observables') && isName(tokens[4], 'import')) {
+            readObservablesImported(tokens.slice(5), imports);
+        }
         if (isName(tokens[0], 'import')) readModulesImported(tokens, imports);
     }
     return imports;
@@ -239,6 +243,22 @@ function readNamesImported(rest: readonly Token[], imports: Imports): void {
         const alias = aliasAfter(names, i);
         if (alias !== undefined) i += 2;
         if (isStepKind(imported.value)) imports.decorators.set(alias ?? imported.value, imported.value);
+        if (isObservable(imported.value)) imports.observables.set(alias ?? imported.value, imported.value);
+    }
+}
+
+/** from jpipe_runner.observables import File, Env as E: observables only, never a step decorator. */
+function readObservablesImported(rest: readonly Token[], imports: Imports): void {
+    const names = rest.filter(t => !isOp(t, '(') && !isOp(t, ')'));
+    if (isOp(names[0], '*')) {
+        for (const observable of OBSERVABLES) imports.observables.set(observable, observable);
+        return;
+    }
+    for (let i = 0; i < names.length; i++) {
+        const imported = names[i];
+        if (!isName(imported)) continue;
+        const alias = aliasAfter(names, i);
+        if (alias !== undefined) i += 2;
         if (isObservable(imported.value)) imports.observables.set(alias ?? imported.value, imported.value);
     }
 }

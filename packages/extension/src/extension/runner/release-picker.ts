@@ -15,6 +15,11 @@ import { VERSION_SETTING } from './runner-invocation.js';
  * again and offers the fix, with its consent dialog, like any other change of the environment.
  */
 export async function chooseRunnerRelease(environment: RunnerEnvironment, logger: JpipeLogger): Promise<void> {
+    if (environment.usesCommand) {
+        void vscode.window.showInformationMessage(
+            'jPipe: runs use the runner command named in the settings, so no release is installed for them. Set the execution environment to "workspace" to choose one.');
+        return;
+    }
     let releases: RunnerRelease[];
     try {
         releases = await vscode.window.withProgress(
@@ -35,8 +40,7 @@ export async function chooseRunnerRelease(environment: RunnerEnvironment, logger
         placeHolder: 'Installed in the workspace\'s Python environment, after you agree to it'
     });
     if (!picked) return;
-    const target = vscode.workspace.workspaceFolders ? vscode.ConfigurationTarget.Workspace : vscode.ConfigurationTarget.Global;
-    await configuration.update(VERSION_SETTING, picked.version || undefined, target);
+    await writeChoice(configuration, picked.version);
     logger.info(`jpipe-runner release chosen: ${picked.version || 'any'}.`);
     if (environment.development) {
         void vscode.window.showInformationMessage(
@@ -44,4 +48,24 @@ export async function chooseRunnerRelease(environment: RunnerEnvironment, logger
         return;
     }
     await environment.setUp();
+}
+
+/**
+ * Make `version` (empty for any release) the setting's value: written where the value now in effect
+ * comes from, so a folder's or the user's own value does not still win. Any release is written as
+ * an empty value while a broader scope would otherwise show through, and cleared when none would.
+ */
+async function writeChoice(configuration: vscode.WorkspaceConfiguration, version: string): Promise<void> {
+    const values = configuration.inspect<string>(VERSION_SETTING);
+    const scopes = [
+        { target: vscode.ConfigurationTarget.WorkspaceFolder, value: values?.workspaceFolderValue },
+        { target: vscode.ConfigurationTarget.Workspace, value: values?.workspaceValue },
+        { target: vscode.ConfigurationTarget.Global, value: values?.globalValue }
+    ];
+    const fallback = vscode.workspace.workspaceFolders ? vscode.ConfigurationTarget.Workspace : vscode.ConfigurationTarget.Global;
+    const effective = scopes.findIndex(scope => scope.value !== undefined);
+    const target = effective < 0 ? fallback : scopes[effective].target;
+    const broader = effective < 0 ? [] : scopes.slice(effective + 1);
+    const shows = broader.some(scope => (scope.value ?? '').trim() !== '');
+    await configuration.update(VERSION_SETTING, version || (shows ? '' : undefined), target);
 }
