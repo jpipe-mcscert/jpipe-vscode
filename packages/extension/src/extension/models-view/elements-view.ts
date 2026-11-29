@@ -1,3 +1,4 @@
+import * as path from 'node:path';
 import * as vscode from 'vscode';
 import type { LanguageClient } from 'vscode-languageclient/node';
 import type { JpipeLogger } from '../logger.js';
@@ -93,7 +94,7 @@ export class ElementsView implements vscode.TreeDataProvider<Row>, vscode.Dispos
     private anyChecked = false;
     /** What each element's steps observe, by element id, in the order declared. */
     private observed = new Map<string, ObservedRow[]>();
-    /** Counts the checks, so a slow one does not overwrite a newer one. */
+    /** Counts the full checks, so a slow one does not overwrite a newer one. */
     private checks = 0;
     private recheckTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -217,13 +218,18 @@ export class ElementsView implements vscode.TreeDataProvider<Row>, vscode.Dispos
 
     /** Check on disk what every element observes (only what is not checked yet, when `newOnly`), then show it. */
     private async check(newOnly = false): Promise<void> {
-        const check = ++this.checks;
         const rows = [...this.observed.values()].flat().filter(row => !newOnly || row.observed.state === undefined);
         if (rows.length === 0) return;
+        // Only a newer full check makes this one's answers old: one for new rows only does not.
+        const generation = newOnly ? this.checks : ++this.checks;
         const states = await Promise.all(rows.map(row => checkItem(row.observed.item).catch((): undefined => undefined)));
-        if (check !== this.checks) return;
-        rows.forEach((row, i) => { row.observed.state = states[i]; });
-        if (rows.length > 0) this.changeEmitter.fire(undefined);
+        if (generation !== this.checks) return;
+        // A refresh while it ran replaced the rows: the answers go to the rows on show, by what they observe.
+        const found = new Map(rows.map((row, i) => [row.observed.item.key, states[i]]));
+        for (const row of [...this.observed.values()].flat()) {
+            if (found.has(row.observed.item.key)) row.observed.state = found.get(row.observed.item.key);
+        }
+        this.changeEmitter.fire(undefined);
     }
 
     /** A change to a file some element observes, or could once it exists, checks again. */
@@ -241,7 +247,7 @@ export class ElementsView implements vscode.TreeDataProvider<Row>, vscode.Dispos
     private observes(file: string): boolean {
         return [...this.observed.values()].flat().some(({ observed: { item } }) => {
             if (item.kind !== 'file' && item.kind !== 'json') return false;
-            if (item.kind === 'file' && item.glob) return file.startsWith(item.path.slice(0, item.path.search(/[*?[]/)));
+            if (item.kind === 'file' && item.anchor) return file.startsWith(item.anchor + path.sep);
             return file === item.path;
         });
     }

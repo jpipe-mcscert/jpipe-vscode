@@ -165,9 +165,11 @@ export const httpsTransport: Transport = (url, onResponse, onError) => {
 export interface JsonService {
     allows: (host: string) => boolean;
     name: string;
+    /** Whether the service answers 403 when its rate limit is reached, as GitHub's API does. */
+    rateLimitedBy403?: boolean;
 }
 
-export const GITHUB_API: JsonService = { allows: isAllowedHost, name: 'GitHub API' };
+export const GITHUB_API: JsonService = { allows: isAllowedHost, name: 'GitHub API', rateLimitedBy403: true };
 
 /** Issue a validated GET, rejecting before opening a socket if the URL is not allowed. */
 function get(
@@ -197,7 +199,7 @@ export function httpsGetJson(url: string, redirects = 0, transport: Transport = 
                 resolve(httpsGetJson(resolveRedirect(url, res.headers.location), redirects + 1, transport, service));
                 return;
             }
-            if (status === 403) {
+            if (status === 403 && service.rateLimitedBy403) {
                 res.resume();
                 reject(new Error(`${service.name} rate limit reached. Please try again later.`));
                 return;

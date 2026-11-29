@@ -285,6 +285,12 @@ describe('httpsGetJson response handling', () => {
             .rejects.toThrow('rate limit');
     });
 
+    test('says nothing of a rate limit for a service whose 403 is no such thing, such as PyPI', async () => {
+        const { transport } = fakeTransport([{ status: 403 }]);
+        await expect(httpsGetJson('https://pypi.org/pypi/jpipe-runner/json', 0, transport, { allows: host => host === 'pypi.org', name: 'PyPI' }))
+            .rejects.toThrow('PyPI request failed (HTTP 403).');
+    });
+
     test('reports the status for any other failure', async () => {
         const { transport } = fakeTransport([{ status: 503 }]);
         await expect(httpsGetJson('https://api.github.com/x', 0, transport))

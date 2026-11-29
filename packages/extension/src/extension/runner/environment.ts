@@ -136,12 +136,12 @@ function sameInterpreter(a: string, b: string): boolean {
     }
 }
 
-/** What a check found, in one line, for the log. */
 /** `fields` without those that are undefined, to spread into an object that leaves them out. */
 function optional<T extends Record<string, string | undefined>>(fields: T): { [K in keyof T]?: string } {
     return Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined)) as { [K in keyof T]?: string };
 }
 
+/** What a check found, in one line, for the log. */
 function checkSummary(kind: string, facts: EnvironmentFacts, requirement: string): string {
     const { environment, probe } = facts;
     let workspace = `${kind}; the workspace's is ${environment.python ?? 'not there yet'}`;
@@ -195,6 +195,8 @@ export class RunnerEnvironment implements vscode.Disposable {
     private requirement = runnerRequirement(undefined);
     /** What the last check found, for the report. */
     private facts: EnvironmentFacts = { environment: {} };
+    /** What the log last said about the version setting, so a check does not say it again. */
+    private releaseWarned: string | undefined;
     /** The interpreter the editor had selected when the last check looked at it; absent until a check has. */
     private selectionSeen: { python: string | undefined } | undefined;
 
@@ -632,11 +634,15 @@ export class RunnerEnvironment implements vscode.Disposable {
         this.selectionSeen = undefined;
         const folder = this.folder;
         const development = await this.developmentSource();
-        if (development === 'concluded') return;
+        if (development === 'concluded') {
+            // What the environment held is not known any more: nothing was looked at.
+            this.facts = { environment: {} };
+            return;
+        }
         const { localSource, localBranch, head } = development;
         const release = this.release;
         if (!release && !this.development && this.configuredRelease) {
-            this.logger.warn(`The jpipe-runner version setting, "${this.configuredRelease}", is not a release from ${RUNNER_REQUIREMENT.split('>=')[1]} on; any release will do.`);
+            this.warnOnce(`The jpipe-runner version setting, "${this.configuredRelease}", is not a release from ${RUNNER_REQUIREMENT.split('>=')[1]} on; any release will do.`);
         }
         // Two programs to start, neither waiting on the other: the workspace's environment, which
         // may ask Pipenv or Poetry, and the jpipe-runner installed on the machine.
@@ -654,6 +660,9 @@ export class RunnerEnvironment implements vscode.Disposable {
             ? { path: localSource, ...optional({ declared: declaredLocal, branch: localBranch, head }) }
             : undefined;
         const status = environmentStatus(environment, probe, editor, local, release);
+        if (release && !local && probe?.hasRunner && probe.runnerVersion === undefined && probe.localSource === undefined) {
+            this.warnOnce(`The settings choose jpipe-runner ${release}, but the one in the workspace's environment does not say which release it is, so it is left as it is.`);
+        }
         this.facts = {
             environment,
             ...(probe ? { probe } : {}),
@@ -662,6 +671,13 @@ export class RunnerEnvironment implements vscode.Disposable {
             ...optional({ machineRunner: machineRelease, localSource, localBranch, declaredLocal, release })
         };
         this.conclude(status, checkSummary(status.kind, this.facts, this.requirement));
+    }
+
+    /** Log `warning`, unless it is what the log said last about the version setting. */
+    private warnOnce(warning: string): void {
+        if (warning === this.releaseWarned) return;
+        this.releaseWarned = warning;
+        this.logger.warn(warning);
     }
 
     /**

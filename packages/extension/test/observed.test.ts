@@ -129,10 +129,18 @@ describe('a glob, as jpipe-runner matches it', () => {
         file('build/reports/notes.txt');
         const deep = file('build/reports/old/c.xml');
         symlinkSync(a, join(root, 'build', 'reports', 'link.xml'));
-        expect(await globMatches(join(root, 'build/reports/*.xml'))).toEqual({
+        expect(await globMatches(join(root, 'build', 'reports'), ['*.xml'])).toEqual({
             files: [a, b, join(root, 'build', 'reports', 'link.xml')], more: false
         });
-        expect((await globMatches(join(root, 'build/**/*.xml'))).files).toContain(deep);
+        expect((await globMatches(join(root, 'build'), ['**', '*.xml'])).files).toContain(deep);
+    });
+
+    test('is split at the wildcards the step wrote, not those of the library\'s own folder', async () => {
+        const log = file('proj[v2]/build/a.log');
+        const library = join(root, 'proj[v2]', 'steps.py');
+        const [glob] = items(step([{ parameter: 'l', kind: 'file', path: './build/*.log' }], library));
+        expect(glob).toMatchObject({ anchor: join(root, 'proj[v2]', 'build'), pattern: ['*.log'] });
+        expect(await checkItem(glob)).toMatchObject({ state: 'matches', files: [log] });
     });
 });
 

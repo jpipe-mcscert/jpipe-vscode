@@ -24,7 +24,11 @@ import type { LibraryStep } from './step-binding.js';
 
 /** One thing a step observes, with the parameters that receive it. */
 export type ObservedItem = { key: string; parameters: string[] } & (
-    | { kind: 'file'; path: string; glob: boolean; refused?: string }
+    | {
+        kind: 'file'; path: string; glob: boolean; refused?: string;
+        /** For a glob: the directory it is matched below, and what it matches there, name by name. */
+        anchor?: string; pattern?: readonly string[];
+    }
     | { kind: 'json'; path: string; pointer?: string; refused?: string }
     | { kind: 'env'; name: string }
     | { kind: 'other'; text: string }
@@ -73,6 +77,20 @@ function trimSeparators(written: string): string {
     return written.slice(0, end);
 }
 
+/**
+ * A glob written in the library at `libraryPath`, split as jpipe-runner's `_canonical` splits it:
+ * the directory its literal part names, resolved from the library's folder, and the names after
+ * the first wildcard, `.` and empty ones left out.
+ */
+export function globParts(libraryPath: string, written: string): { anchor: string; pattern: string[] } {
+    const parts = written.split('/');
+    const first = parts.findIndex(part => GLOB_CHARACTERS.test(part));
+    return {
+        anchor: path.resolve(path.dirname(libraryPath), parts.slice(0, first).join('/') || '.'),
+        pattern: parts.slice(first).filter(part => part !== '' && part !== '.')
+    };
+}
+
 /** Python's own order of strings, by code point, as `sorted()` gives them: not the locale's. */
 export const byCodePoint = (a: string, b: string): number => Number(a > b) - Number(a < b);
 
@@ -103,8 +121,16 @@ function itemOf(observed: Observed, libraryPath: string): ObservedItem {
         case 'file': {
             const glob = GLOB_CHARACTERS.test(observed.path);
             const refused = refusal(observed.path);
-            const at = refused ? observed.path : resolved(libraryPath, observed.path);
-            return { key: `file:${libraryPath}>${at}`, parameters: [], kind: 'file', path: at, glob, ...(refused ? { refused } : {}) };
+            if (refused) return { key: `file:${libraryPath}>${observed.path}`, parameters: [], kind: 'file', path: observed.path, glob, refused };
+            if (!glob) {
+                const at = resolved(libraryPath, observed.path);
+                return { key: `file:${at}`, parameters: [], kind: 'file', path: at, glob };
+            }
+            // Only what the step wrote is a pattern: a wildcard character in the library's own
+            // folder (`proj[v2]/`) names that folder, as the runner, which resolves from there, reads it.
+            const { anchor, pattern } = globParts(libraryPath, observed.path);
+            const at = path.join(anchor, ...pattern);
+            return { key: `file:${at}`, parameters: [], kind: 'file', path: at, glob, anchor, pattern };
         }
         case 'json': {
             const refused = refusal(observed.path)
@@ -216,16 +242,8 @@ const MATCH_LIMIT = 200;
 /** Directories a match is not looked for in: version control, and installed packages, which are vast. */
 const PRUNED = new Set(['.git', 'node_modules']);
 
-/** The files the glob `globPath` (absolute) matches, sorted, and whether some were left out. */
-export async function globMatches(globPath: string): Promise<{ files: string[]; more: boolean }> {
-    const names = globPath.split(path.sep).join('/').split('/');
-    const firstWild = names.findIndex(name => GLOB_CHARACTERS.test(name));
-    // A bare drive (`C:`) names the drive's current directory to readdir: its root is `C:/`.
-    const literal = names.slice(0, firstWild).join('/');
-    let anchor = literal;
-    if (literal === '') anchor = '/';
-    else if (/^[A-Za-z]:$/.test(literal)) anchor = `${literal}/`;
-    const pattern = names.slice(firstWild);
+/** The files `pattern` (names, as `globParts` gives them) matches below `anchor`, sorted, and whether some were left out. */
+export async function globMatches(anchor: string, pattern: readonly string[]): Promise<{ files: string[]; more: boolean }> {
     const deep = pattern.includes('**');
     const files: string[] = [];
     let visits = 0;
@@ -289,8 +307,8 @@ export async function checkItem(item: ObservedItem): Promise<ObservedState> {
     if (item.kind === 'env') return { state: 'unchecked', reason: 'an environment variable, read when the run starts' };
     if (item.kind === 'other') return { state: 'unchecked', reason: 'read only when the step runs' };
     if (item.refused) return { state: 'refused', reason: item.refused };
-    if (item.kind === 'file' && item.glob) {
-        const { files, more } = await globMatches(item.path);
+    if (item.kind === 'file' && item.glob && item.anchor && item.pattern) {
+        const { files, more } = await globMatches(item.anchor, item.pattern);
         return files.length > 0 ? { state: 'matches', files, more } : { state: 'missing', reason: 'matches no file' };
     }
     let stat: import('node:fs').Stats;
