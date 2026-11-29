@@ -34,10 +34,13 @@ that fails then reads as several failures.
   with the first run. It lists the run the run panel draws, and comes forward with it (ADR-VSC-0031).
 - **Its rows are a list by outcome, not the argument**: the verdict, then Failed, Skipped, Passed
   and Not run, each element exactly once, in the report's own order. An element's row says what
-  stopped it; under it are its problems with their fix and traceback, its step, the files it
-  observed, what it consumed and produced, and what it supports. "Supports" and "stopped it" rows
-  lead to that element's row. Problems about no listed element — a refused model — stand in a group
-  of their own.
+  stopped it; under it are its problems with their fix and traceback, what stopped it, its
+  dataflow, its step, and the files it observed. The dataflow is what its step consumed, each with
+  the value it received and the element that produced it, then what it produced, with the values;
+  a value is cut in its row and whole in its tooltip. "Stopped it" and consumed rows lead to that
+  element's row. What an element supports is not listed: where the argument goes is the Run panel's
+  drawing, and what a reader looks for here is what each step was given and what it found.
+  Problems about no listed element — a refused model — stand in a group of their own.
 - **A check is a run that calls no step** (`--dry-run`), and is shown the same way. When no step was
   called — a check, or a run stopped before it began — no element has an outcome, and elements are
   grouped by whether a problem is about them: With problems, then No problem. The view says beside
@@ -45,10 +48,12 @@ that fails then reads as several failures.
 - **A checked library's own ▶ menu offers both**, Run as jPipe and Check as jPipe Library, after
   the Python extension's entries. They are shortcuts: they act on the justification selected in the
   Models view, with every checked library, and ask for one to be selected when none is.
-- **The report is read as its contract says**: major versions 1 (jpipe-runner 4.0) and 2 (the
-  releases after it), unknown fields ignored, missing ones empty. The two differ, for this
-  extension, only in where the drawing is: `dataflow` in version 1, `diagram` in version 2. Another
-  major version is not shown, and the terminal is brought forward instead.
+- **The report is read as its contract says**: major versions 1 (jpipe-runner 4.0), 2 (4.1 to
+  4.5) and 3 (4.6 on), unknown fields ignored, missing ones empty. They differ, for this
+  extension, only in where the drawing is: `dataflow` in version 1, `diagram` from version 2 on.
+  Version 3 changed the format of a diagnostic's `code` (`V04E` for `JP005`, jpipe-runner
+  ADR-0040), which is shown as written and never interpreted. Another major version is not shown,
+  and the terminal is brought forward instead.
 - **Rows are decided in `runner/run-report.ts`**, which has no VS Code in it and is tested against
   the runner's documented examples; `runner/results-view.ts` only displays them.
 

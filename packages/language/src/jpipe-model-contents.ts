@@ -56,6 +56,21 @@ function cannotTell(model: Justification | Template, namespace = ''): Contents {
     return { kind: 'cannot-tell', visible, declared: visible.filter(entry => own.has(entry.element)) };
 }
 
+/**
+ * For each element of `contents` an operator merged others into, every id merged into it, along the
+ * whole chain (`a:e` → `both:unified_0` → `unified_0`): the aliases the compiler's JSON export
+ * gives that element, which jpipe-runner binds steps by.
+ */
+export function aliasesIn(contents: Contents): ReadonlyMap<string, readonly string[]> {
+    const merged = new Map<string, string[]>();
+    if (contents.kind !== 'elements' || !contents.aliases) return merged;
+    for (const from of contents.aliases.keys()) {
+        const to = followAliases(contents.aliases, from);
+        if (to !== from) merged.set(to, [...(merged.get(to) ?? []), from]);
+    }
+    return merged;
+}
+
 /** The elements `contents` lists, whole or not. */
 export function listedIn(contents: Contents): readonly ModelElement[] {
     return contents.kind === 'elements' ? contents.elements : contents.visible;
@@ -240,7 +255,7 @@ export class ModelContents {
 }
 
 /** `id` followed through `aliases` to the id it was last merged into, as the compiler's `resolveAlias` does. */
-function followAliases(aliases: ReadonlyMap<string, string> | undefined, id: string): string {
+export function followAliases(aliases: ReadonlyMap<string, string> | undefined, id: string): string {
     const seen = new Set<string>();
     let current = id;
     while (aliases?.has(current) && !seen.has(current)) {

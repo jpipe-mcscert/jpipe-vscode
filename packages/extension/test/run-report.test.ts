@@ -70,12 +70,20 @@ describe('reading the report', () => {
         const parsed = parseReport(JSON.stringify({
             schema_version: '1.7', verdict: 'pass', duration: 3, elements: [{ id: 'e', status: 'pass', colour: 'red' }]
         }));
-        expect(parsed).toMatchObject({ report: { justification: null, elements: [{ id: 'e', supports: [], artifacts: [] }] } });
+        expect(parsed).toMatchObject({ report: { justification: null, elements: [{ id: 'e', inputs: [], artifacts: [] }] } });
+    });
+
+    test('a report of version 3, whose codes say their phase and severity, is read as the others', () => {
+        const report = read({
+            schema_version: '3.0', verdict: 'invalid',
+            diagnostics: [{ code: 'V04E', severity: 'error', element: 'release:s', message: 'no step', fix: null, traceback: null }]
+        });
+        expect(report.diagnostics).toMatchObject([{ code: 'V04E', severity: 'error', element: 'release:s' }]);
     });
 
     test.each([
         ['what is not JSON', 'jpipe-runner 4.0.0\n{}', 'not JSON'],
-        ['a major version this extension does not know', document({ schema_version: '3.0' }), 'version 3.0'],
+        ['a major version this extension does not know', document({ schema_version: '4.0' }), 'version 4.0, and this extension reads versions 1, 2 and 3'],
         ['a report without a version', '{"verdict":"pass"}', 'version (none)'],
         ['a report without a verdict', document({ verdict: 'maybe' }), 'no verdict']
     ])('%s is refused, with the reason', (_case, content, reason) => {
@@ -96,11 +104,11 @@ describe('the rows of a failed run', () => {
         ]);
     });
 
-    test('an evidence shared by two strategies is listed once', () => {
+    test('an evidence shared by two strategies is listed once, without what it supports', () => {
         const shared = flat(rows).filter(r => r.label === 'The test suite passes' && r.id.split('/').length === 2);
         expect(shared).toHaveLength(1);
-        expect(shared[0].children.filter(c => c.description === 'supports').map(c => c.label))
-            .toEqual(['All release gates pass', 'Coverage is sufficient']);
+        // Where the argument goes next is the Run panel's drawing.
+        expect(shared[0].children.map(c => c.label)).not.toContain('All release gates pass');
     });
 
     test('a failed element says why, and is open', () => {
@@ -123,7 +131,7 @@ describe('the rows of a failed run', () => {
     test('a step that was not called lists what it would observe and consume', () => {
         const children = row(rows, 'element/release:s').children.map(c => [c.label, c.description]);
         expect(children).toContainEqual(['gates/*.txt', 'observes']);
-        expect(children).toContainEqual(['tests_pass', 'consumes']);
+        expect(children).toContainEqual(['tests_pass', 'consumed']);
     });
 
     test('a produced value reads as JSON, or as its repr when it is not JSON', () => {
@@ -131,12 +139,46 @@ describe('the rows of a failed run', () => {
             .toEqual(['changelog_ok = true', "where = PosixPath('CHANGELOG.md')"]);
     });
 
+    test('a consumed value is shown with the element that produced it, which a click goes to', () => {
+        const consumer = element({
+            id: 's', kind: 'strategy', consumes: ['changelog_ok', 'where'],
+            inputs: { changelog_ok: { variable: 'changelog_ok', produced_by: 'release:e2' }, path: { variable: 'where', produced_by: 'release:e2' } }
+        });
+        const report = read({ ...RELEASE, elements: [...RELEASE.elements, consumer] });
+        const rows = row(resultRows(report, 'release'), 'element/s').children.filter(c => c.icon === 'consumes');
+        expect(rows.map(r => [r.label, r.description, r.goTo])).toEqual([
+            ['changelog_ok = true', 'consumed · from The changelog is up to date', 'element/release:e2'],
+            ["path ← where = PosixPath('CHANGELOG.md')", 'consumed · from The changelog is up to date', 'element/release:e2']
+        ]);
+        expect(rows[1].tooltip).toBe("path receives where from release:e2\nPosixPath('CHANGELOG.md')");
+    });
+
+    test('a consumed variable without a value says so by its name alone', () => {
+        const consumer = element({
+            id: 's', kind: 'strategy', inputs: { v: { variable: 'v', produced_by: 'release:e1' }, w: { variable: 'w', produced_by: null } }
+        });
+        const report = read({ ...RELEASE, elements: [...RELEASE.elements, consumer] });
+        expect(row(resultRows(report, 'release'), 'element/s').children.map(c => [c.label, c.description, c.goTo])).toEqual([
+            ['v', 'consumed · from The test suite passes', 'element/release:e1'],
+            ['w', 'consumed', undefined]
+        ]);
+    });
+
+    test('a long value is cut in its row, and whole in its tooltip', () => {
+        const long = 'x'.repeat(200);
+        const report = read({ elements: [element({ id: 'e', produced: { log: { value: long } } })] });
+        const produced = row(resultRows(report, 'release'), 'element/e/produced/log');
+        expect(produced.label.length).toBeLessThan(100);
+        expect(produced.label.endsWith('…')).toBe(true);
+        expect(produced.tooltip).toBe(`log\n"${long}"`);
+    });
+
     test('a step is a row that opens its function', () => {
         expect(row(rows, 'element/release:e1/step')).toMatchObject({ label: 'steps.the_test_suite_passes', step: 'steps.the_test_suite_passes' });
     });
 
     test('a report that repeats a variable or an element still gives every row its own id', () => {
-        const repeated = resultRows(read({ elements: [element({ id: 'e', consumes: ['v', 'v'], supports: ['s', 's'], blocked_by: ['b', 'b'] })] }), 'release');
+        const repeated = resultRows(read({ elements: [element({ id: 'e', consumes: ['v', 'v'], blocked_by: ['b', 'b'] })] }), 'release');
         const ids = flat(repeated).map(r => r.id);
         expect(new Set(ids).size).toBe(ids.length);
     });
@@ -154,7 +196,7 @@ describe('problems', () => {
             justification: 'error_prone', verdict: 'fail',
             elements: [element({ id: 'S1', label: 'Divide by number', kind: 'strategy', status: 'fail', reason: 'the step raised' })],
             diagnostics: [{
-                code: 'JP022', severity: 'error', element: 'S1', message: 'the step raised ZeroDivisionError', fix: 'Return Fail(reason).',
+                code: 'R02E', severity: 'error', element: 'S1', message: 'the step raised ZeroDivisionError', fix: 'Return Fail(reason).',
                 traceback: {
                     exception: 'ZeroDivisionError', message: 'division by zero', cause: null,
                     frames: [{ file: 'steps.py', line: 17, function: 'divide_by_number', code: 'return Pass(result=N / D)' }]
@@ -162,7 +204,7 @@ describe('problems', () => {
             }]
         }), 'error_prone');
         const diagnostic = row(rows, 'element/S1/diagnostic0');
-        expect(diagnostic).toMatchObject({ label: 'the step raised ZeroDivisionError', description: 'JP022', icon: 'error' });
+        expect(diagnostic).toMatchObject({ label: 'the step raised ZeroDivisionError', description: 'R02E', icon: 'error' });
         expect(diagnostic.children.map(c => [c.icon, c.label])).toEqual([['fix', 'Return Fail(reason).'], ['frame', 'steps.py:17']]);
         expect(diagnostic.children[1].open).toEqual({ path: 'steps.py', line: 17 });
         expect(rows.map(r => r.label)).not.toContain('Problems');
@@ -171,11 +213,11 @@ describe('problems', () => {
     test('a refused model has no element, so its problem stands on its own', () => {
         const report = read({
             justification: null, verdict: 'invalid',
-            diagnostics: [{ code: 'JP004', severity: 'error', element: 'S1', message: 'the relations form a cycle', fix: 'Remove one.', traceback: null }]
+            diagnostics: [{ code: 'L04E', severity: 'error', element: 'S1', message: 'the relations form a cycle', fix: 'Remove one.', traceback: null }]
         });
         const rows = resultRows(report, 'loop');
         expect(rows.map(r => r.label)).toEqual(['loop could not be run', 'Problems']);
-        expect(rows[1].children[0]).toMatchObject({ label: 'the relations form a cycle', description: 'JP004' });
+        expect(rows[1].children[0]).toMatchObject({ label: 'the relations form a cycle', description: 'L04E' });
         expect(verdictSentence(report, 'loop')).toBe('loop could not be run: 1 error.');
     });
 
@@ -184,7 +226,7 @@ describe('problems', () => {
 describe('when no step was called', () => {
     const unrun = (id: string) => element({ id, label: id.toUpperCase(), status: null, ran: false });
     const problem = (severity: string, on: string | null) =>
-        ({ code: 'JP010', severity, element: on, message: `a ${severity}`, fix: null, traceback: null });
+        ({ code: severity === 'error' ? 'V11E' : 'V14W', severity, element: on, message: `a ${severity}`, fix: null, traceback: null });
 
     test('a check that finds nothing wrong says the model is valid, and lists its elements', () => {
         const rows = resultRows(read({ verdict: 'valid', elements: [unrun('e'), unrun('s')] }), 'release', true);
@@ -214,7 +256,7 @@ describe('when no step was called', () => {
 describe('the verdict\'s counts, as links to Results', () => {
     const unrun = (id: string) => element({ id, status: null, ran: false });
     const problem = (severity: string, on: string | null) =>
-        ({ code: 'JP010', severity, element: on, message: `a ${severity}`, fix: null, traceback: null });
+        ({ code: severity === 'error' ? 'V11E' : 'V14W', severity, element: on, message: `a ${severity}`, fix: null, traceback: null });
 
     test('after a run, each outcome opens its group', () => {
         expect(verdictLinks(read(RELEASE))).toEqual([
@@ -360,19 +402,22 @@ describe('a run under way, from its events', () => {
         expect(rows[1].children.map(r => r.label)).toEqual(['release:e2', 'All release gates pass', 'release:c']);
     });
 
-    test('what a decided element supports is named by its label, though it is not decided yet', () => {
-        const progress = progressOf(runStarted, decidedAt({ id: 'release:e1', status: 'fail', supports: ['release:s'] }, 0));
-        const rows = progressRows(progress, 'release', new Map([['release:s', 'All release gates pass']]));
-        const supports = rows[0].children[0].children.find(r => r.icon === 'supports')!;
-        expect(supports).toMatchObject({ label: 'All release gates pass', goTo: 'element/release:s' });
+    test('a value consumed while the run goes comes from its producer, decided before it', () => {
+        const progress = progressOf(runStarted,
+            decidedAt({ id: 'release:e1', status: 'pass', produced: { tests_pass: { value: 12 } } }, 0),
+            decidedAt({ id: 'release:s', status: 'pass', kind: 'strategy', inputs: { tests_pass: { variable: 'tests_pass', produced_by: 'release:e1' } } }, 0));
+        const rows = progressRows(progress, 'release', new Map([['release:e1', 'The test suite passes']]));
+        const consumed = flat(rows).find(r => r.id === 'element/release:s/consumes0')!;
+        expect(consumed).toMatchObject({ label: 'tests_pass = 12', goTo: 'element/release:e1' });
+        expect(flat(rows).some(r => r.description === 'supports')).toBe(false);
     });
 
     test('what validation found about an element not decided yet is listed under it', () => {
-        const problem = { code: 'JP030', severity: 'warning', element: 'release:c', message: 'release:c has no step' };
+        const problem = { code: 'V06W', severity: 'warning', element: 'release:c', message: 'release:c keeps its kind before composition' };
         const progress = progressOf(runStarted, { event: 'validation.ended', passed: true, diagnostics: [problem] });
         const waiting = progressRows(progress, 'release').find(r => r.id === 'group/Waiting')!;
         const conclusion = waiting.children.find(r => r.id === 'element/release:c')!;
-        expect(conclusion).toMatchObject({ expanded: true, children: [{ label: 'release:c has no step', icon: 'warning' }] });
+        expect(conclusion).toMatchObject({ expanded: true, children: [{ label: 'release:c keeps its kind before composition', icon: 'warning' }] });
         expect(waiting.children.find(r => r.id === 'element/release:s')!.children).toEqual([]);
     });
 
@@ -401,13 +446,13 @@ describe('a run under way, from its events', () => {
     test('a problem validation found about no element is listed first', () => {
         const progress = progressOf(runStarted, {
             event: 'validation.ended', passed: true,
-            diagnostics: [{ code: 'JP030', severity: 'warning', element: null, message: 'a library declares no step' }]
+            diagnostics: [{ code: 'L05W', severity: 'warning', element: null, message: 'the template chain names an element that does not exist' }]
         });
         expect(titles(progressRows(progress, 'release'))).toEqual(['Problems 1', 'Waiting 4']);
     });
 
     test('a problem about an element waits for it, and comes with it once decided', () => {
-        const problem = { code: 'JP019', severity: 'error', element: 'release:e1', message: 'cannot read mock/junit.xml' };
+        const problem = { code: 'R01E', severity: 'error', element: 'release:e1', message: 'cannot read mock/junit.xml' };
         const waiting = progressOf(runStarted, { event: 'validation.ended', passed: true, diagnostics: [problem] });
         expect(titles(progressRows(waiting, 'release'))).toEqual(['Waiting 4']);
         const decided = progressOf(runStarted, decidedAt({ id: 'release:e1', status: 'fail' }, 0, [problem]));

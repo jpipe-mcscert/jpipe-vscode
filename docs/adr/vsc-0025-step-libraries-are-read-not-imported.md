@@ -32,7 +32,11 @@ library when it applies a step decorator bound by an import from `jpipe_runner` 
 followed by `@alias.evidence(…)` — or when it imports a step decorator by name without applying it
 yet, which is what a library just created looks like. Importing only `Pass` and `Fail`, or the
 module alone, makes a helper, not a library. Element ids are the decorator's positional string
-literals.
+literals. What a step observes is its `observes={...}` mapping, read entry by entry: a string or
+`File(...)` is a path or a glob, `JsonValue(path, pointer)` a value in a JSON file, `Env(name)` an
+environment variable, each with literal arguments and imported as the decorators are; anything
+else, an observable of the library's own or a value computed at run time, is kept as written,
+since only running the library could tell what it is.
 
 ## Rationale
 

@@ -20,6 +20,13 @@ import {
     overInherited,
     addRunnerCommand,
     basePythonCandidates,
+    branchHeadCommand,
+    developmentRunnerLabel,
+    installLocalCommands,
+    isChosenRelease,
+    parseCommit,
+    shortPath,
+    RUNNER_REQUIREMENT,
     chooseBasePython,
     createEnvironmentCommands,
     detectManager,
@@ -51,12 +58,16 @@ import {
     type EnvironmentFacts,
     type EnvironmentStatus,
     type FixStep,
+    type LocalRunner,
     type Manager,
     type Probe,
     type RequirementChange,
     type WorkspaceEnvironment
 } from './python-environment.js';
-import { ENVIRONMENT_SETTING, LOCAL_SOURCE_SETTING, OFFER_SETUP_SETTING, SELECT_IN_EDITOR_SETTING, type EnvironmentMode } from './runner-invocation.js';
+import {
+    DEVELOPMENT_SETTING, ENVIRONMENT_SETTING, LOCAL_BRANCH_SETTING, LOCAL_SOURCE_SETTING, OFFER_SETUP_SETTING, SELECT_IN_EDITOR_SETTING,
+    VERSION_SETTING, type EnvironmentMode
+} from './runner-invocation.js';
 
 /**
  * The part of the Python extension's API this uses, declared structurally: the extension is an
@@ -111,6 +122,8 @@ const PYTHON_ENVS_EXTENSION = 'ms-python.vscode-python-envs';
 const DECLINED_KEY = 'jpipe.runner.environmentDeclined';
 /** The same, for the offer to install Pylance. */
 const PYLANCE_DECLINED_KEY = 'jpipe.runner.pylanceDeclined';
+/** Set once settings written before development mode had a switch have been given it. */
+const DEVELOPMENT_MIGRATED_KEY = 'jpipe.runner.developmentModeMigrated';
 /** The interpreter last selected for the editor from here, so a later choice of the user's is left alone. */
 const SELECTED_KEY = 'jpipe.runner.selectedEnvironment';
 
@@ -123,6 +136,11 @@ function sameInterpreter(a: string, b: string): boolean {
     }
 }
 
+/** `fields` without those that are undefined, to spread into an object that leaves them out. */
+function optional<T extends Record<string, string | undefined>>(fields: T): { [K in keyof T]?: string } {
+    return Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined)) as { [K in keyof T]?: string };
+}
+
 /** What a check found, in one line, for the log. */
 function checkSummary(kind: string, facts: EnvironmentFacts, requirement: string): string {
     const { environment, probe } = facts;
@@ -130,7 +148,9 @@ function checkSummary(kind: string, facts: EnvironmentFacts, requirement: string
     if (environment.manager) workspace += ` (${environment.manager})`;
     if (probe) workspace += `, jpipe-runner ${runnerSummary(probe)}`;
     const parts = [workspace];
-    if (facts.localSource) parts.push(`the settings name the local jpipe-runner ${facts.localSource}`);
+    const branch = facts.localBranch ? `branch ${facts.localBranch} of ` : '';
+    if (facts.localSource) parts.push(`development mode runs ${branch}the local jpipe-runner ${facts.localSource}`);
+    if (facts.release) parts.push(`the settings choose jpipe-runner ${facts.release}`);
     // `null` is an editor with no Python extension, which has no interpreter to name.
     if (facts.editorPython !== null) parts.push(`the editor uses ${facts.editorPython ?? 'none'}`);
     parts.push(`this machine's jpipe-runner is ${facts.machineRunner ?? 'not installed'}, so pip installs ${requirement}`);
@@ -140,7 +160,8 @@ function checkSummary(kind: string, facts: EnvironmentFacts, requirement: string
 function runnerSummary(probe: Probe): string {
     if (!probe.hasRunner) return 'not found';
     const version = probe.runnerVersion ?? 'found';
-    return probe.localSource ? `${version} from ${probe.localSource}` : version;
+    if (!probe.localSource) return version;
+    return probe.localBranch ? `${version} from branch ${probe.localBranch} (${probe.localCommit ?? 'no commit'}) of ${probe.localSource}` : `${version} from ${probe.localSource}`;
 }
 
 /** A requirements file as a fix would leave it. */
@@ -174,6 +195,10 @@ export class RunnerEnvironment implements vscode.Disposable {
     private requirement = runnerRequirement(undefined);
     /** What the last check found, for the report. */
     private facts: EnvironmentFacts = { environment: {} };
+    /** What the log last said about the version setting, so a check does not say it again. */
+    private releaseWarned: string | undefined;
+    /** The interpreter the editor had selected when the last check looked at it; absent until a check has. */
+    private selectionSeen: { python: string | undefined } | undefined;
 
     constructor(private readonly context: vscode.ExtensionContext, private readonly logger: JpipeLogger) {
         this.disposables.push(
@@ -282,10 +307,51 @@ export class RunnerEnvironment implements vscode.Disposable {
         }
     }
 
+    /**
+     * Before development mode had a switch, naming a local jpipe-runner was what turned it on. So
+     * wherever one is named and the switch is not set, the switch is turned on, once, in that same
+     * place: a user working on the runner keeps running their copy after upgrading.
+     */
+    private async migrateDevelopmentMode(): Promise<void> {
+        // The user's settings once for this computer, a workspace's once for that workspace: each
+        // is looked at the first time it can be, and never again, so a switch turned off later stays off.
+        const states = [this.context.globalState, this.context.workspaceState];
+        const [userDone, workspaceDone] = states.map(state => state.get<boolean>(DEVELOPMENT_MIGRATED_KEY) === true);
+        if (userDone && workspaceDone) return;
+        const read = (configuration: vscode.WorkspaceConfiguration) =>
+            ({ source: configuration.inspect<string>(LOCAL_SOURCE_SETTING), mode: configuration.inspect<boolean>(DEVELOPMENT_SETTING) });
+        const shared = vscode.workspace.getConfiguration('jpipe');
+        const { source, mode } = read(shared);
+        const scopes = [
+            { done: userDone, configuration: shared, named: source?.globalValue, switched: mode?.globalValue, target: vscode.ConfigurationTarget.Global, where: 'user' },
+            { done: workspaceDone, configuration: shared, named: source?.workspaceValue, switched: mode?.workspaceValue, target: vscode.ConfigurationTarget.Workspace, where: 'workspace' },
+            // Each folder of a multi-root workspace has settings of its own; a single folder's are the workspace's.
+            ...(vscode.workspace.workspaceFile ? vscode.workspace.workspaceFolders ?? [] : []).map(folder => {
+                const configuration = vscode.workspace.getConfiguration('jpipe', folder.uri);
+                const values = read(configuration);
+                return {
+                    done: workspaceDone, configuration, named: values.source?.workspaceFolderValue, switched: values.mode?.workspaceFolderValue,
+                    target: vscode.ConfigurationTarget.WorkspaceFolder, where: `folder ${folder.name}`
+                };
+            })
+        ];
+        try {
+            // One scope after another: VS Code writes a settings file at a time, and the log follows the order.
+            for (const { done, configuration, named, switched, target, where } of scopes) {
+                if (done || typeof named !== 'string' || !named.trim() || switched !== undefined) continue;
+                await configuration.update(DEVELOPMENT_SETTING, true, target); // NOSONAR: sequential on purpose, see above
+                this.logger.info(`Development mode turned on where the local jpipe-runner ${named} was already named (${where} settings).`);
+            }
+            await Promise.all(states.map(state => state.update(DEVELOPMENT_MIGRATED_KEY, true)));
+        } catch (err: unknown) {
+            this.logger.error(`Could not turn development mode on for the local jpipe-runner already named: ${messageOf(err)}`);
+        }
+    }
+
     /** Look at the workspace for the first time. Called once, as the extension activates. */
     start(): void {
         const first = (): Promise<void> => this.checked();
-        this.checking = this.connect().then(first, first);
+        this.checking = this.migrateDevelopmentMode().then(() => this.connect()).then(first, first);
         // The editor may have flagged the import before this extension was listening: Pylance
         // does not wait for us. Look at what is already there once the first check is in.
         void this.checking.then(() => {
@@ -306,6 +372,14 @@ export class RunnerEnvironment implements vscode.Disposable {
         return awaited === this.checking ? this.current : this.settled();
     }
 
+    /**
+     * The status a run goes by. In development mode with a branch, looked at again first: a commit
+     * made since the last check is not otherwise noticed, and the run would use the code before it.
+     */
+    async forRun(): Promise<EnvironmentStatus> {
+        return this.localBranch ? this.lookAgain() : this.settled();
+    }
+
     /** Look at the workspace again, and give the status that check settles on. */
     private async lookAgain(): Promise<EnvironmentStatus> {
         this.recheck();
@@ -320,15 +394,65 @@ export class RunnerEnvironment implements vscode.Disposable {
         return vscode.workspace.getConfiguration('jpipe', this.folder?.uri).get<T>(name, fallback) ?? fallback;
     }
 
-    /** The local jpipe-runner checkout the settings name, as a path, or `undefined` for none. */
+    /** Whether runs use a runner command named in the settings: no environment, and no release, is jPipe's to manage. */
+    get usesCommand(): boolean {
+        return this.mode !== 'workspace';
+    }
+
+    /** Whether development mode is on: runs then use a local jpipe-runner rather than a release. */
+    get development(): boolean {
+        return this.mode === 'workspace' && this.setting<boolean>(DEVELOPMENT_SETTING, false) === true;
+    }
+
+    /** The local jpipe-runner checkout development mode runs, as a path, or `undefined` outside it or for none. */
     private get localSource(): string | undefined {
+        if (!this.development) return undefined;
         const configured = this.setting<string>(LOCAL_SOURCE_SETTING, '').trim();
         return configured ? path.resolve(expandTilde(configured, os.homedir())) : undefined;
+    }
+
+    /** The branch of it development mode installs, or `undefined` for its working copy. */
+    private get localBranch(): string | undefined {
+        return this.development ? this.setting<string>(LOCAL_BRANCH_SETTING, '').trim() || undefined : undefined;
+    }
+
+    /** What the local runner is installed from: the checkout, and its branch if one is named. */
+    private get localInstall(): { local: string; branch?: string } | undefined {
+        const local = this.localSource;
+        if (!local) return undefined;
+        const branch = this.localBranch;
+        return branch ? { local, branch } : { local };
+    }
+
+    /** What the version setting says, as written. */
+    private get configuredRelease(): string {
+        return this.setting<string>(VERSION_SETTING, '').trim();
+    }
+
+    /**
+     * The jpipe-runner release the settings choose, or `undefined` for any recent enough. One that
+     * cannot be installed is ignored (each check says so in the log); development mode has no use for one.
+     */
+    private get release(): string | undefined {
+        const configured = this.configuredRelease;
+        return configured && !this.development && isChosenRelease(configured) ? configured : undefined;
+    }
+
+    /** The release the workspace's environment has, as the last check found it. */
+    get installedRelease(): string | undefined {
+        return this.facts.probe?.localSource ? undefined : this.facts.probe?.runnerVersion;
     }
 
     /** The local checkout the workspace's environment runs, when it does: shown, so it is not mistaken for a release. */
     get localRunner(): string | undefined {
         return runnablePython(this.current) ? this.facts.probe?.localSource : undefined;
+    }
+
+    /** The development runner runs use, as the Run panel names it, or `undefined` when they use a release. */
+    get developmentLabel(): string | undefined {
+        const probe = this.facts.probe;
+        if (!probe || !runnablePython(this.current)) return undefined;
+        return developmentRunnerLabel(probe, file => shortPath(file, { home: os.homedir() }));
     }
 
     private get mode(): EnvironmentMode {
@@ -403,17 +527,32 @@ export class RunnerEnvironment implements vscode.Disposable {
         const envs = await this.activate<Partial<PythonEnvsApi>>(PYTHON_ENVS_EXTENSION);
         if (envs && typeof envs.setEnvironment === 'function' && typeof envs.getEnvironment === 'function' && typeof envs.resolveEnvironment === 'function') {
             this.envs = envs as PythonEnvsApi;
-            if (this.envs.onDidChangeEnvironment) this.disposables.push(this.envs.onDidChangeEnvironment(() => this.recheck()));
+            if (this.envs.onDidChangeEnvironment) this.disposables.push(this.envs.onDidChangeEnvironment(() => void this.interpreterChanged()));
             this.logger.info('The editor\'s interpreter is selected through the Python Environments extension.');
             return;
         }
         this.api = (await this.activate<{ environments?: PythonEnvironmentsApi }>(PYTHON_EXTENSION))?.environments;
         if (this.api) {
-            this.disposables.push(this.api.onDidChangeActiveEnvironmentPath(() => this.recheck()));
+            this.disposables.push(this.api.onDidChangeActiveEnvironmentPath(() => void this.interpreterChanged()));
             this.logger.info('The editor\'s interpreter is selected through the Python extension.');
         } else {
             this.logger.info('No Python extension to select an interpreter with; the editor cannot be pointed at the workspace\'s environment.');
         }
+    }
+
+    /**
+     * The Python extensions say the editor's interpreter changed. They also say so while they are
+     * still discovering environments as the window opens, with the selection where it was: look
+     * again only if it moved from the one the last check saw, once any check under way is done.
+     */
+    private async interpreterChanged(): Promise<void> {
+        await this.settled();
+        const seen = this.selectionSeen;
+        if (seen && seen.python === await this.selectedPython(this.folder)) {
+            this.logger.debug('The Python extensions announced an interpreter change, but the editor still uses the one the last check saw.');
+            return;
+        }
+        this.recheck();
     }
 
     /** What an extension exports, activating it if need be; `undefined` when it is not installed or fails. */
@@ -491,17 +630,19 @@ export class RunnerEnvironment implements vscode.Disposable {
     }
 
     private async check(): Promise<void> {
+        // Forgotten until this check reads the selection: one that ends early, or fails, never did.
+        this.selectionSeen = undefined;
         const folder = this.folder;
-        if (this.mode === 'command') {
-            this.conclude({ kind: 'external' },
-                'Runner environment: runs use the configured runner command; no Python environment is looked at.');
+        const development = await this.developmentSource();
+        if (development === 'concluded') {
+            // What the environment held is not known any more: nothing was looked at.
+            this.facts = { environment: {} };
             return;
         }
-        const localSource = this.localSource;
-        if (localSource && !isPythonProject(existsIn(localSource))) {
-            this.conclude({ kind: 'no-local-source', path: localSource },
-                `Runner environment: the local jpipe-runner named in the settings, ${localSource}, is not a Python project.`);
-            return;
+        const { localSource, localBranch, head } = development;
+        const release = this.release;
+        if (!release && !this.development && this.configuredRelease) {
+            this.warnOnce(`The jpipe-runner version setting, "${this.configuredRelease}", is not a release from ${RUNNER_REQUIREMENT.split('>=')[1]} on; any release will do.`);
         }
         // Two programs to start, neither waiting on the other: the workspace's environment, which
         // may ask Pipenv or Poetry, and the jpipe-runner installed on the machine.
@@ -509,22 +650,67 @@ export class RunnerEnvironment implements vscode.Disposable {
             folder ? this.workspaceEnvironment(folder) : Promise.resolve<WorkspaceEnvironment>({}),
             this.machineRunnerRelease(folder)
         ]);
-        this.requirement = runnerRequirement(machineRelease);
+        this.requirement = runnerRequirement(machineRelease, release);
         const probe = environment.python ? await this.probe({ program: environment.python, args: [] }, folder) : undefined;
         // The editor follows an environment that answers; one that does not is left alone.
         const { selected, editor } = await this.editorSelection(probe ? environment.python : undefined, folder);
-        const declaredLocal = localSource ? this.declaredLocal(localSource) : undefined;
-        const status = environmentStatus(environment, probe, editor, localSource, declaredLocal);
+        this.selectionSeen = { python: selected };
+        const declaredLocal = localSource && !localBranch ? this.declaredLocal(localSource) : undefined;
+        const local: LocalRunner | undefined = localSource
+            ? { path: localSource, ...optional({ declared: declaredLocal, branch: localBranch, head }) }
+            : undefined;
+        const status = environmentStatus(environment, probe, editor, local, release);
+        if (release && !local && probe?.hasRunner && probe.runnerVersion === undefined && probe.localSource === undefined) {
+            this.warnOnce(`The settings choose jpipe-runner ${release}, but the one in the workspace's environment does not say which release it is, so it is left as it is.`);
+        }
         this.facts = {
             environment,
             ...(probe ? { probe } : {}),
             editorPython: this.canSelect ? selected : null,
             editorFollows: environment.python !== undefined && selected !== undefined && sameInterpreter(environment.python, selected),
-            ...(machineRelease ? { machineRunner: machineRelease } : {}),
-            ...(localSource ? { localSource } : {}),
-            ...(declaredLocal ? { declaredLocal } : {})
+            ...optional({ machineRunner: machineRelease, localSource, localBranch, declaredLocal, release })
         };
         this.conclude(status, checkSummary(status.kind, this.facts, this.requirement));
+    }
+
+    /** Log `warning`, unless it is what the log said last about the version setting. */
+    private warnOnce(warning: string): void {
+        if (warning === this.releaseWarned) return;
+        this.releaseWarned = warning;
+        this.logger.warn(warning);
+    }
+
+    /**
+     * What a check is to run in development mode: the local copy, its branch and that branch's
+     * head; nothing outside it. `'concluded'` when the mode itself is the answer: runs use a command,
+     * or development mode names no usable copy or branch.
+     */
+    private async developmentSource(): Promise<'concluded' | { localSource?: string; localBranch?: string; head?: string }> {
+        if (this.mode === 'command') {
+            this.conclude({ kind: 'external' },
+                'Runner environment: runs use the configured runner command; no Python environment is looked at.');
+            return 'concluded';
+        }
+        const localSource = this.localSource;
+        const localBranch = this.localBranch;
+        if (this.development && !localSource) {
+            this.conclude({ kind: 'no-local-source', path: '' }, 'Runner environment: development mode is on, but no local jpipe-runner is set.');
+            return 'concluded';
+        }
+        if (!localSource) return {};
+        if (!isPythonProject(existsIn(localSource))) {
+            this.conclude({ kind: 'no-local-source', path: localSource },
+                `Runner environment: the local jpipe-runner named in the settings, ${localSource}, is not a Python project.`);
+            return 'concluded';
+        }
+        if (!localBranch) return { localSource };
+        const head = await this.branchHead(localSource, localBranch);
+        if (!head) {
+            this.conclude({ kind: 'no-local-source', path: localSource, branch: localBranch },
+                `Runner environment: the local jpipe-runner ${localSource} has no branch ${localBranch}.`);
+            return 'concluded';
+        }
+        return { localSource, localBranch, head };
     }
 
     /**
@@ -574,9 +760,21 @@ export class RunnerEnvironment implements vscode.Disposable {
      * recorded is the version it had when it was installed.
      */
     async runnerReleaseNow(python: string, where: { cwd: string; env: NodeJS.ProcessEnv }): Promise<string | undefined> {
-        const local = this.facts.probe?.localSource;
+        // An install from a branch recorded the version of the commit it was made from, which is the code it runs.
+        const local = this.facts.probe?.localCommit === undefined ? this.facts.probe?.localSource : undefined;
         const declared = local ? this.declaredLocal(local) : undefined;
         return declared ?? this.releaseOf(moduleInvocation(python, ['--version']), where);
+    }
+
+    /** The commit `branch` of the checkout at `local` is at now, or `undefined` when it has no such branch. */
+    private async branchHead(local: string, branch: string): Promise<string | undefined> {
+        try {
+            const { stdout } = await this.execute(branchHeadCommand(local, branch), undefined);
+            return parseCommit(stdout);
+        } catch (err: unknown) {
+            this.logger.debug(`git found no branch ${branch} in ${local}: ${messageOf(err)}`);
+            return undefined;
+        }
     }
 
     /** The release of the jpipe-runner installed on the machine, outside any environment, if there is one. */
@@ -728,7 +926,9 @@ export class RunnerEnvironment implements vscode.Disposable {
         }
         const folder = this.folder;
         const requirement = this.requirementEdit(status, folder);
-        const consequences = fixConsequences(status, requirement, folder ? environmentNickname(folder.name) : undefined, this.localSource);
+        const install = this.localInstall;
+        const consequences = fixConsequences(status, requirement, folder ? environmentNickname(folder.name) : undefined,
+            install ? { path: install.local, ...(install.branch ? { branch: install.branch } : {}) } : undefined);
         if (consequences) {
             const answer = await vscode.window.showWarningMessage(`${label}?`, { modal: true, detail: consequences }, label);
             this.logger.info(`${label}: ${answer === label ? 'accepted' : 'refused'}. ${consequences}`);
@@ -742,6 +942,9 @@ export class RunnerEnvironment implements vscode.Disposable {
         switch (status.kind) {
             case 'missing-runner':
                 await this.addRunner(status, folder, requirement);
+                break;
+            case 'other-release':
+                await this.changeRelease(status, folder);
                 break;
             case 'runner-source':
                 await this.changeRunnerSource(status, folder);
@@ -765,11 +968,32 @@ export class RunnerEnvironment implements vscode.Disposable {
         requirement: RequirementEdit | undefined
     ): Promise<void> {
         if (status.manager) {
-            if (folder) await this.addWithManager(status.manager, folder);
+            if (folder) await this.addWithManager(status.manager, folder, this.managerRequirement);
         } else if (status.python) {
             const install = { name: 'Install jpipe-runner', ...installRunnerCommand(status.python, this.requirement) };
             if (await this.runStep(install, folder)) this.write(requirement);
         }
+    }
+
+    /**
+     * What a manager is asked to record: the release the settings choose, else any from the
+     * minimum on. Not the machine's release, which is one computer's, while the record is the
+     * project's (jpipe-vscode ADR-VSC-0026).
+     */
+    private get managerRequirement(): string {
+        return this.release ? this.requirement : RUNNER_REQUIREMENT;
+    }
+
+    /** Give an environment the release the settings choose, in place of the one it has. */
+    private async changeRelease(status: Extract<EnvironmentStatus, { kind: 'other-release' }>, folder: vscode.WorkspaceFolder | undefined): Promise<void> {
+        // The release the user agreed to, from the status the dialog showed: a check landing while
+        // it was open may have moved the settings on, and must not change what is installed.
+        const requirement = `jpipe-runner==${status.wanted}`;
+        if (status.manager) {
+            if (folder) await this.addWithManager(status.manager, folder, requirement);
+            return;
+        }
+        await this.runStep({ name: `Install jpipe-runner ${status.wanted}`, ...installRunnerCommand(status.python, requirement) }, folder);
     }
 
     /** Install the local runner the settings name, or put a published one back in its place. */
@@ -777,11 +1001,21 @@ export class RunnerEnvironment implements vscode.Disposable {
         status: Extract<EnvironmentStatus, { kind: 'runner-source' }>,
         folder: vscode.WorkspaceFolder | undefined
     ): Promise<void> {
-        if (status.wanted) {
-            const verb = status.stale ? 'Reinstall' : 'Install';
-            await this.runStep({ name: `${verb} the local jpipe-runner`, ...installRunnerCommand(status.python, { local: status.wanted }) }, folder);
-        } else if (folder) {
-            await this.runSteps(restorePublishedCommands(status.python, this.requirement), folder);
+        if (!status.wanted) {
+            if (folder) await this.runSteps(restorePublishedCommands(status.python, this.requirement), folder);
+            return;
+        }
+        const verb = status.stale || status.behind ? 'Reinstall' : 'Install';
+        const steps = installLocalCommands(status.python, { local: status.wanted, ...optional({ branch: status.branch }) }, verb);
+        if (folder) await this.runSteps(steps, folder);
+        else await this.runEach(steps);
+    }
+
+    /** `steps` with no workspace folder to run them in, one after the other, until one fails. */
+    private async runEach(steps: readonly FixStep[]): Promise<void> {
+        for (const step of steps) {
+            // Each step needs the one before it: a reinstall removes the copy, then installs it.
+            if (!await this.runStep(step, undefined)) return; // NOSONAR: sequential on purpose, see above
         }
     }
 
@@ -792,7 +1026,7 @@ export class RunnerEnvironment implements vscode.Disposable {
             void vscode.window.showErrorMessage(NO_BASE_PYTHON);
             return;
         }
-        const runner = this.localSource ? { local: this.localSource } : this.requirement;
+        const runner = this.localInstall ?? this.requirement;
         const steps = createEnvironmentCommands(base, folder.uri.fsPath, process.platform, runner, environmentNickname(folder.name));
         if (await this.runSteps(steps, folder)) this.write(requirement);
     }
@@ -806,8 +1040,8 @@ export class RunnerEnvironment implements vscode.Disposable {
      * nothing else is tried: installing with pip behind the tool's back would put the environment
      * out of step with its lock file.
      */
-    private async addWithManager(manager: Manager, folder: vscode.WorkspaceFolder): Promise<void> {
-        const step = addRunnerCommand(manager);
+    private async addWithManager(manager: Manager, folder: vscode.WorkspaceFolder, runner: string = RUNNER_REQUIREMENT): Promise<void> {
+        const step = addRunnerCommand(manager, runner);
         if (!await this.runStep(step, folder)) {
             void vscode.window.showErrorMessage(
                 `${manager} could not add jpipe-runner — see the terminal. Is ${step.program} installed and on your PATH?`);
