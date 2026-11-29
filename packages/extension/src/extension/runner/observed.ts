@@ -152,45 +152,48 @@ function itemOf(observed: Observed, libraryPath: string): ObservedItem {
 /**
  * A name of a path, as a regular expression: a port of CPython's `fnmatch.translate`, which
  * jpipe-runner's `fnmatchcase` uses, so that `[^a]` is `^` or `a`, `[!a]` is anything but `a`, an
- * invalid range such as `z-a` is dropped, and an empty class matches nothing.
+ * invalid range such as `z-a` is dropped, and an empty class matches nothing. It reads code points,
+ * as Python reads characters, so `?` is one emoji, not half of one.
  */
 export function nameMatcher(name: string): RegExp {
+    const chars = Array.from(name);
     let source = '';
     let i = 0;
-    while (i < name.length) {
-        const c = name[i++];
+    while (i < chars.length) {
+        const c = chars[i++];
         if (c === '*') source += '.*';
         else if (c === '?') source += '.';
         else if (c === '[') {
-            const end = classEnd(name, i);
+            const end = classEnd(chars, i);
             if (end < 0) {
                 source += String.raw`\[`;
             } else {
-                source += characterClass(name, i, end);
+                source += characterClass(chars, i, end);
                 i = end + 1;
             }
-        } else source += c.replaceAll(/[.*+?^${}()|[\]\\/-]/g, String.raw`\$&`);
+        } else source += c.replaceAll(/[.*+?^${}()|[\]\\/]/gu, String.raw`\$&`);
     }
-    return new RegExp(`^(?:${source})$`, 's');
+    return new RegExp(`^(?:${source})$`, 'su');
 }
 
 /** Where the class whose `[` is just before `start` ends, at its `]`; -1 when it never does. */
-function classEnd(name: string, start: number): number {
+function classEnd(chars: readonly string[], start: number): number {
     let j = start;
-    if (name[j] === '!') j++;
-    if (name[j] === ']') j++;
-    while (j < name.length && name[j] !== ']') j++;
-    return j < name.length ? j : -1;
+    if (chars[j] === '!') j++;
+    if (chars[j] === ']') j++;
+    while (j < chars.length && chars[j] !== ']') j++;
+    return j < chars.length ? j : -1;
 }
 
-/** The class `name[start..end)`, as `fnmatch.translate` writes it, for JavaScript. */
-function characterClass(name: string, start: number, end: number): string {
-    const written = name.slice(start, end);
-    const contents = written.includes('-')
-        ? rangeChunks(name, start, end).map(s => s.replaceAll('\\', String.raw`\\`).replaceAll('-', String.raw`\-`)).join('-')
-        : written.replaceAll('\\', String.raw`\\`);
-    // What closes a class in JavaScript, which Python's first position allows.
-    const stuff = contents.replaceAll(']', String.raw`\]`);
+/** A class's own characters, escaped for a JavaScript class in `u` mode. */
+const inClass = (text: string): string => text.replaceAll('\\', String.raw`\\`).replaceAll(']', String.raw`\]`);
+
+/** The class `chars[start..end)`, as `fnmatch.translate` writes it, for JavaScript. */
+function characterClass(chars: readonly string[], start: number, end: number): string {
+    const written = chars.slice(start, end);
+    const stuff = written.includes('-')
+        ? rangeChunks(chars, start, end).map(chunk => inClass(chunk).replaceAll('-', String.raw`\-`)).join('-')
+        : inClass(written.join(''));
     if (stuff === '') return '(?!)';
     if (stuff === '!') return '.';
     if (stuff.startsWith('!')) return `[^${stuff.slice(1)}]`;
@@ -198,25 +201,34 @@ function characterClass(name: string, start: number, end: number): string {
     return `[${stuff}]`;
 }
 
+const codePoint = (text: string, at: 'first' | 'last'): number => {
+    const points = Array.from(text);
+    return (at === 'first' ? points[0] : points.at(-1))!.codePointAt(0)!;
+};
+
 /**
- * The class `name[start..end)` cut at the hyphens that make ranges, as `fnmatch.translate` cuts
+ * The class `chars[start..end)` cut at the hyphens that make ranges, as `fnmatch.translate` cuts
  * it, with the empty ranges (`z-a`), invalid in a regular expression, removed.
  */
-function rangeChunks(name: string, start: number, end: number): string[] {
+function rangeChunks(chars: readonly string[], start: number, end: number): string[] {
     const chunks: string[] = [];
+    const hyphen = (from: number): number => {
+        const at = chars.indexOf('-', from);
+        return at < end ? at : -1;
+    };
     let i = start;
-    let k = name.indexOf('-', name[start] === '!' ? start + 2 : start + 1);
-    while (k >= 0 && k < end) {
-        chunks.push(name.slice(i, k));
+    let k = hyphen(chars[start] === '!' ? start + 2 : start + 1);
+    while (k >= 0) {
+        chunks.push(chars.slice(i, k).join(''));
         i = k + 1;
-        k = name.indexOf('-', k + 3);
+        k = hyphen(k + 3);
     }
-    const chunk = name.slice(i, end);
+    const chunk = chars.slice(i, end).join('');
     if (chunk) chunks.push(chunk);
     else chunks[chunks.length - 1] += '-';
     for (let n = chunks.length - 1; n > 0; n--) {
-        if (chunks[n - 1].at(-1)! > chunks[n][0]) {
-            chunks[n - 1] = chunks[n - 1].slice(0, -1) + chunks[n].slice(1);
+        if (codePoint(chunks[n - 1], 'last') > codePoint(chunks[n], 'first')) {
+            chunks[n - 1] = Array.from(chunks[n - 1]).slice(0, -1).join('') + Array.from(chunks[n]).slice(1).join('');
             chunks.splice(n, 1);
         }
     }
@@ -243,11 +255,15 @@ const MATCH_LIMIT = 200;
 const PRUNED = new Set(['.git', 'node_modules']);
 
 /** The files `pattern` (names, as `globParts` gives them) matches below `anchor`, sorted, and whether some were left out. */
-export async function globMatches(anchor: string, pattern: readonly string[]): Promise<{ files: string[]; more: boolean }> {
+export async function globMatches(anchor: string, pattern: readonly string[], limit = VISIT_LIMIT): Promise<{ files: string[]; more: boolean }> {
     const deep = pattern.includes('**');
     const files: string[] = [];
     let visits = 0;
     let more = false;
+    // `Path.glob` follows a link to a directory for a name of the pattern, never for `**` (CPython
+    // 3.11's `_RecursiveWildcardSelector`); past the first `**`, links are not followed here.
+    const firstDeep = deep ? pattern.indexOf('**') : pattern.length;
+    const follows = (depth: number, name: string): boolean => depth < firstDeep && nameMatcher(pattern[depth]).test(name);
     const walk = async (dir: string, below: string[]): Promise<void> => {
         if (more || (!deep && below.length >= pattern.length)) return;
         let entries: import('node:fs').Dirent[];
@@ -259,14 +275,13 @@ export async function globMatches(anchor: string, pattern: readonly string[]): P
         entries.sort((a, b) => byCodePoint(a.name, b.name));
         // One entry at a time, depth first: the walk stops at its limits, which a parallel one would overshoot.
         for (const entry of entries) {
-            if (++visits > VISIT_LIMIT || files.length >= MATCH_LIMIT) { more = true; return; }
+            if (++visits > limit || files.length >= MATCH_LIMIT) { more = true; return; }
             const names = [...below, entry.name];
             const full = path.join(dir, entry.name);
-            if (entry.isDirectory()) {
-                if (!PRUNED.has(entry.name)) await walk(full, names); // NOSONAR: sequential on purpose, see above
-            } else if (matchesGlob(pattern, names) && (entry.isFile() || (entry.isSymbolicLink() && await isFile(full)))) { // NOSONAR: sequential on purpose
-                files.push(full);
-            }
+            const kind = await entryKind(entry, full); // NOSONAR: sequential on purpose, see above
+            if (kind === 'directory' && !PRUNED.has(entry.name)) await walk(full, names); // NOSONAR: sequential on purpose
+            else if (kind === 'linked-directory' && follows(below.length, entry.name)) await walk(full, names); // NOSONAR: sequential on purpose
+            else if (kind === 'file' && matchesGlob(pattern, names)) files.push(full);
         }
     };
     await walk(anchor, []);
@@ -274,13 +289,20 @@ export async function globMatches(anchor: string, pattern: readonly string[]): P
     return { files, more };
 }
 
-async function isFile(file: string): Promise<boolean> {
+/** What a directory entry is, a link followed to what it names. */
+async function entryKind(entry: import('node:fs').Dirent, full: string): Promise<'directory' | 'linked-directory' | 'file' | 'other'> {
+    if (entry.isDirectory()) return 'directory';
+    if (entry.isFile()) return 'file';
+    if (!entry.isSymbolicLink()) return 'other';
     try {
-        return (await fs.stat(file)).isFile();
+        const target = await fs.stat(full);
+        if (target.isDirectory()) return 'linked-directory';
+        return target.isFile() ? 'file' : 'other';
     } catch {
-        return false;
+        return 'other';
     }
 }
+
 
 /** How much of a JSON value the view shows. */
 const VALUE_WIDTH = 60;
@@ -302,14 +324,21 @@ export function atPointer(document: unknown, pointer: string | undefined): { val
     return { value: current };
 }
 
+/** What a glob's matches say. A walk stopped at its limit has not looked everywhere: it cannot say nothing matches. */
+export function globState({ files, more }: { files: string[]; more: boolean }): ObservedState {
+    if (files.length > 0) return { state: 'matches', files, more };
+    return more
+        ? { state: 'unchecked', reason: 'too many files to look through here; a run looks through them all' }
+        : { state: 'missing', reason: 'matches no file' };
+}
+
 /** What the disk says about `item`, now. */
 export async function checkItem(item: ObservedItem): Promise<ObservedState> {
     if (item.kind === 'env') return { state: 'unchecked', reason: 'an environment variable, read when the run starts' };
     if (item.kind === 'other') return { state: 'unchecked', reason: 'read only when the step runs' };
     if (item.refused) return { state: 'refused', reason: item.refused };
     if (item.kind === 'file' && item.glob && item.anchor && item.pattern) {
-        const { files, more } = await globMatches(item.anchor, item.pattern);
-        return files.length > 0 ? { state: 'matches', files, more } : { state: 'missing', reason: 'matches no file' };
+        return globState(await globMatches(item.anchor, item.pattern));
     }
     let stat: import('node:fs').Stats;
     try {

@@ -262,6 +262,11 @@ describe('what a step observes', () => {
         expect(observes(String.raw`@evidence("e", observes={"n": "\N{BULLET}.log", "b": b"a.log"})`).map(o => o.kind)).toEqual(['other', 'other']);
     });
 
+    test('a value that only begins with a call is not that call', () => {
+        expect(observes('@evidence("e", observes={"log": File("a.log") if USE_A else File("b.log"), "j": JsonValue("p.json")["x"]})')
+            .map(o => o.kind)).toEqual(['other', 'other']);
+    });
+
     test('nothing, for a step that declares nothing', () => {
         expect(observes('@evidence("e")')).toEqual([]);
     });

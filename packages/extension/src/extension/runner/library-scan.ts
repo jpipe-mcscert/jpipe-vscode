@@ -432,14 +432,26 @@ function keyword(args: readonly Token[][], name: string): Token[] | undefined {
 /** Which of jpipe-runner's observables `tokens` construct, and where the call's `(` is. */
 function observableCall(tokens: readonly Token[], imports: Imports): { observable: ObservableClass; open: number } | undefined {
     const first = tokens[0];
-    if (!isName(first) || !isOp(tokens.at(-1), ')')) return undefined;
+    if (!isName(first)) return undefined;
     const named = imports.observables.get(first.value);
-    if (named && isOp(tokens[1], '(')) return { observable: named, open: 1 };
     const member = tokens[2];
-    if (imports.modules.has(first.value) && isOp(tokens[1], '.') && isName(member) && isObservable(member.value) && isOp(tokens[3], '(')) {
-        return { observable: member.value, open: 3 };
+    let call: { observable: ObservableClass; open: number } | undefined;
+    if (named && isOp(tokens[1], '(')) call = { observable: named, open: 1 };
+    else if (imports.modules.has(first.value) && isOp(tokens[1], '.') && isName(member) && isObservable(member.value) && isOp(tokens[3], '(')) {
+        call = { observable: member.value, open: 3 };
     }
-    return undefined;
+    // The call must be the whole value: `File("a") if X else File("b")` is not `File("a")`.
+    return call && closing(tokens, call.open) === tokens.length - 1 ? call : undefined;
+}
+
+/** Where the bracket opened at `open` closes, or -1 when it does not. */
+function closing(tokens: readonly Token[], open: number): number {
+    let depth = 0;
+    for (let i = open; i < tokens.length; i++) {
+        depth += nesting(tokens[i]);
+        if (depth === 0) return i;
+    }
+    return -1;
 }
 
 /** What the value `tokens`, given to `parameter`, observes. */

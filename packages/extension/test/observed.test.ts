@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
-import { atPointer, checkItem, globMatches, matchesGlob, nameMatcher, observedBy, refusal } from '../src/extension/runner/observed.js';
+import { atPointer, checkItem, globMatches, globState, matchesGlob, nameMatcher, observedBy, refusal } from '../src/extension/runner/observed.js';
 import type { Observed } from '../src/extension/runner/library-scan.js';
 import type { LibraryStep } from '../src/extension/runner/step-binding.js';
 
@@ -118,7 +118,14 @@ describe('a glob, as jpipe-runner matches it', () => {
         ["?.md", "é.md", true],
         ["a[&&b]c", "a&c", true],
         ["[a-c-e]", "d", false],
-        ["[a-c-e]", "-", true]
+        ["[a-c-e]", "-", true],
+        ["?.md", "😀.md", true],
+        ["[😀].md", "😀.md", true],
+        ["[!😀].md", "😀.md", false],
+        ["[a-😀].md", "b.md", true],
+        ["[😀-a].md", "b.md", false],
+        ["??.md", "😀.md", false],
+        ["*😀*", "a😀b", true]
     ])('a name %j against %j is %s, as fnmatchcase says', (pattern, name, expected) => {
         expect(nameMatcher(pattern).test(name)).toBe(expected);
     });
@@ -133,6 +140,23 @@ describe('a glob, as jpipe-runner matches it', () => {
             files: [a, b, join(root, 'build', 'reports', 'link.xml')], more: false
         });
         expect((await globMatches(join(root, 'build'), ['**', '*.xml'])).files).toContain(deep);
+    });
+
+    test('follows a link to a directory for a name of the pattern, as Path.glob does, never for **', async () => {
+        const report = file('real/r.log');
+        file('build/.keep');
+        symlinkSync(join(root, 'real'), join(root, 'build', 'linked'), 'dir');
+        expect((await globMatches(join(root, 'build'), ['*', '*.log'])).files).toEqual([join(root, 'build', 'linked', 'r.log')]);
+        expect((await globMatches(join(root, 'build'), ['**', '*.log'])).files).toEqual([]);
+        expect(report).toBeTruthy();
+    });
+
+    test('a walk stopped at its limit before any match does not say nothing matches', async () => {
+        file('a/1.txt'); file('a/2.txt'); file('z/hit.log');
+        const stopped = await globMatches(root, ['**', '*.log'], 2);
+        expect(stopped).toEqual({ files: [], more: true });
+        expect(globState(stopped)).toMatchObject({ state: 'unchecked' });
+        expect(globState({ files: [], more: false })).toEqual({ state: 'missing', reason: 'matches no file' });
     });
 
     test('is split at the wildcards the step wrote, not those of the library\'s own folder', async () => {
