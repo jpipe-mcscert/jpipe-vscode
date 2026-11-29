@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
-import { atPointer, checkItem, globMatches, matchesGlob, observedBy, refusal } from '../src/extension/runner/observed.js';
+import { atPointer, checkItem, globMatches, matchesGlob, nameMatcher, observedBy, refusal } from '../src/extension/runner/observed.js';
 import type { Observed } from '../src/extension/runner/library-scan.js';
 import type { LibraryStep } from '../src/extension/runner/step-binding.js';
 
@@ -86,6 +86,41 @@ describe('a glob, as jpipe-runner matches it', () => {
         ['*', '.hidden', true]                         // a leading dot is matched like any name
     ])('%s against %s is %s', (pattern, path, expected) => {
         expect(matches(pattern, path)).toBe(expected);
+    });
+
+    // What CPython 3.11's `fnmatch.fnmatchcase`, the runner's, answers for each: computed, not written by hand.
+    test.each([
+        ["[^a].txt", "a.txt", true],
+        ["[^a].txt", "^.txt", true],
+        ["[^a].txt", "b.txt", false],
+        ["[!a].txt", "a.txt", false],
+        ["[!a].txt", "b.txt", true],
+        ["[z-a].txt", "m.txt", false],
+        ["[z-a].txt", "z.txt", false],
+        ["[a-cx-z].log", "y.log", true],
+        ["[a-cx-z].log", "m.log", false],
+        ["[]a].md", "]a.md", false],
+        ["[]a].md", "]..md", false],
+        ["[]a].md", "].md", true],
+        ["[!]a].md", "b.md", true],
+        ["[!]a].md", "].md", false],
+        ["[a-].txt", "-.txt", true],
+        ["[-a].txt", "-.txt", true],
+        ["[.txt", "[.txt", true],
+        ["[!].txt", "x.txt", false],
+        ["a[*]b", "a*b", true],
+        ["a[*]b", "axb", false],
+        ["*.[ch]", "x.c", true],
+        ["*.[ch]", "x.h", true],
+        ["*.[ch]", "x.o", false],
+        ["[\\]x", "\\x", true],
+        ["[[]slug]", "[slug]", true],
+        ["?.md", "é.md", true],
+        ["a[&&b]c", "a&c", true],
+        ["[a-c-e]", "d", false],
+        ["[a-c-e]", "-", true]
+    ])('a name %j against %j is %s, as fnmatchcase says', (pattern, name, expected) => {
+        expect(nameMatcher(pattern).test(name)).toBe(expected);
     });
 
     test('finds the files below its literal part, sorted, symbolic links followed', async () => {

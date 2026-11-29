@@ -129,10 +129,11 @@ export class ElementsView implements vscode.TreeDataProvider<Row>, vscode.Dispos
             vscode.workspace.onDidChangeTextDocument(e => {
                 if (this.isShown(e.document.uri) && e.contentChanges.length > 0) this.loader.scheduleRefresh();
             }),
-            // A partial list may be whole once the compiler's report arrives, and the server then
-            // checks the model's file again, which publishes its diagnostics.
+            // The server checks the model's file again when the compiler's report arrives, which may
+            // make a partial list whole, and when a file it loads changes on disk, even a closed one,
+            // which may change a whole one: either publishes the file's diagnostics.
             vscode.languages.onDidChangeDiagnostics(e => {
-                if (this.list && !this.list.complete && e.uris.some(uri => this.isModelFile(uri))) this.loader.scheduleRefresh();
+                if (this.list && e.uris.some(uri => this.isModelFile(uri))) this.loader.scheduleRefresh();
             }),
             this.view.onDidChangeSelection(e => {
                 // A step counts as its element, so moving the cursor within that element leaves it selected.

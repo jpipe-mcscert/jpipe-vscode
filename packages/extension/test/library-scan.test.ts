@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { scanFile, scanLibrary } from '../src/extension/runner/library-scan.js';
+import { decoded, scanFile, scanLibrary } from '../src/extension/runner/library-scan.js';
 
 /**
  * Recognising a jpipe-runner step library from its text.
@@ -250,7 +250,37 @@ describe('what a step observes', () => {
         expect(observes('@evidence("e", observes=SOURCES)')).toEqual([{ parameter: '', kind: 'other', text: 'SOURCES' }]);
     });
 
+    test('a path as Python reads the literal: escapes decoded, a raw string as written', () => {
+        expect(observes(String.raw`@evidence("e", observes={"a": "\u0061.log", "q": "it\'s.md", "w": r"logs\a.log"})`)).toEqual([
+            { parameter: 'a', kind: 'file', path: 'a.log' },
+            { parameter: 'q', kind: 'file', path: "it's.md" },
+            { parameter: 'w', kind: 'file', path: String.raw`logs\a.log` }
+        ]);
+    });
+
+    test('a literal only Python could read, or bytes, is kept as written', () => {
+        expect(observes(String.raw`@evidence("e", observes={"n": "\N{BULLET}.log", "b": b"a.log"})`).map(o => o.kind)).toEqual(['other', 'other']);
+    });
+
     test('nothing, for a step that declares nothing', () => {
         expect(observes('@evidence("e")')).toEqual([]);
+    });
+});
+
+describe('a string literal, as Python decodes it', () => {
+    test.each([
+        [String.raw`plain`, 'plain'],
+        [String.raw`a\nb`, 'a\nb'],
+        [String.raw`\x41\u00e9\U0001F600`, 'Aé😀'],
+        [String.raw`\101`, 'A'],
+        [String.raw`back\\slash`, String.raw`back\slash`],
+        [String.raw`\d stays`, String.raw`\d stays`]
+    ])('%j is %j', (contents, value) => {
+        expect(decoded(contents)).toBe(value);
+    });
+
+    test('an escape that cannot be decoded here is none', () => {
+        expect(decoded(String.raw`\N{BULLET}`)).toBeUndefined();
+        expect(decoded(String.raw`\xZZ`)).toBeUndefined();
     });
 });

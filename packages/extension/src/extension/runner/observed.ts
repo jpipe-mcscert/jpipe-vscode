@@ -123,22 +123,75 @@ function itemOf(observed: Observed, libraryPath: string): ObservedItem {
     }
 }
 
-/** A name of a path, as a regular expression: `*`, `?`, `[ab]` and `[!ab]`, case sensitive. */
-function nameMatcher(name: string): RegExp {
+/**
+ * A name of a path, as a regular expression: a port of CPython's `fnmatch.translate`, which
+ * jpipe-runner's `fnmatchcase` uses, so that `[^a]` is `^` or `a`, `[!a]` is anything but `a`, an
+ * invalid range such as `z-a` is dropped, and an empty class matches nothing.
+ */
+export function nameMatcher(name: string): RegExp {
     let source = '';
     let i = 0;
     while (i < name.length) {
-        const c = name[i];
-        const end = c === '[' ? name.indexOf(']', i + 2) : -1;
-        if (c === '*') source += '[^/]*';
-        else if (c === '?') source += '[^/]';
-        else if (end > 0) {
-            const set = name.slice(i + 1, end).replaceAll('\\', String.raw`\\`);
-            source += set.startsWith('!') ? `[^${set.slice(1)}]` : `[${set}]`;
-        } else source += c.replaceAll(/[.+^${}()|[\]\\]/g, String.raw`\$&`);
-        i = end > 0 ? end + 1 : i + 1;
+        const c = name[i++];
+        if (c === '*') source += '.*';
+        else if (c === '?') source += '.';
+        else if (c === '[') {
+            const end = classEnd(name, i);
+            if (end < 0) {
+                source += String.raw`\[`;
+            } else {
+                source += characterClass(name, i, end);
+                i = end + 1;
+            }
+        } else source += c.replaceAll(/[.*+?^${}()|[\]\\/-]/g, String.raw`\$&`);
     }
-    return new RegExp(`^${source}$`);
+    return new RegExp(`^(?:${source})$`, 's');
+}
+
+/** Where the class whose `[` is just before `start` ends, at its `]`; -1 when it never does. */
+function classEnd(name: string, start: number): number {
+    let j = start;
+    if (name[j] === '!') j++;
+    if (name[j] === ']') j++;
+    while (j < name.length && name[j] !== ']') j++;
+    return j < name.length ? j : -1;
+}
+
+/** The class `name[start..end)`, as `fnmatch.translate` writes it, for JavaScript. */
+function characterClass(name: string, start: number, end: number): string {
+    let stuff: string;
+    if (name.slice(start, end).includes('-')) {
+        const chunks: string[] = [];
+        let i = start;
+        let k = name[start] === '!' ? start + 2 : start + 1;
+        for (;;) {
+            k = name.indexOf('-', k);
+            if (k < 0 || k >= end) break;
+            chunks.push(name.slice(i, k));
+            i = k + 1;
+            k += 3;
+        }
+        const chunk = name.slice(i, end);
+        if (chunk) chunks.push(chunk);
+        else chunks[chunks.length - 1] += '-';
+        // Remove empty ranges, invalid in a regular expression.
+        for (let n = chunks.length - 1; n > 0; n--) {
+            if (chunks[n - 1].at(-1)! > chunks[n][0]) {
+                chunks[n - 1] = chunks[n - 1].slice(0, -1) + chunks[n].slice(1);
+                chunks.splice(n, 1);
+            }
+        }
+        stuff = chunks.map(s => s.replaceAll('\\', String.raw`\\`).replaceAll('-', String.raw`\-`)).join('-');
+    } else {
+        stuff = name.slice(start, end).replaceAll('\\', String.raw`\\`);
+    }
+    // What closes a class in JavaScript, which Python's first position allows.
+    stuff = stuff.replaceAll(']', String.raw`\]`);
+    if (stuff === '') return '(?!)';
+    if (stuff === '!') return '.';
+    if (stuff.startsWith('!')) return `[^${stuff.slice(1)}]`;
+    if (stuff.startsWith('^') || stuff.startsWith('[')) return `[\\${stuff}]`;
+    return `[${stuff}]`;
 }
 
 /** Whether `names`, a path below the glob's anchor, is matched by `pattern`'s names. */

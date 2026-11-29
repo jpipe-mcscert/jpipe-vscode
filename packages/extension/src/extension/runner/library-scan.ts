@@ -46,7 +46,7 @@ export interface Step {
 
 type Token =
     | { type: 'name'; value: string; line: number }
-    | { type: 'string'; value: string; formatted: boolean; line: number }
+    | { type: 'string'; value: string; formatted: boolean; line: number; prefix?: string }
     | { type: 'op'; value: string; line: number }
     | { type: 'newline'; line: number };
 type NameToken = Extract<Token, { type: 'name' }>;
@@ -132,7 +132,8 @@ function wordAt(text: string, i: number, line: number): Read {
     while (end < text.length && NAME_PART.test(text[end])) end++;
     const word = text.slice(i, end);
     if ((text[end] === '"' || text[end] === "'") && STRING_PREFIX.test(word)) {
-        return readString(text, end, /[fF]/.test(word), line);
+        const read = readString(text, end, /[fF]/.test(word), line);
+        return { ...read, token: { ...read.token, prefix: word.toLowerCase() } as StringToken };
     }
     return { token: { type: 'name', value: word, line }, end, line };
 }
@@ -361,10 +362,57 @@ function itemsWithin(tokens: readonly Token[]): Token[][] {
     return callArguments(tokens, 0);
 }
 
-/** The value of a plain string literal, adjacent literals joined; undefined for anything else. */
+/**
+ * The value of a plain string literal, adjacent literals joined, as Python reads it: escapes
+ * decoded unless it is raw. Undefined for anything else, an f-string, bytes, or an escape this
+ * cannot decode (`\N{...}`): what such a value is, only Python could say.
+ */
 function literal(tokens: readonly Token[]): string | undefined {
-    if (tokens.length === 0 || !tokens.every((t): t is StringToken => t.type === 'string' && !t.formatted)) return undefined;
-    return (tokens as StringToken[]).map(t => t.value).join('');
+    if (tokens.length === 0 || !tokens.every((t): t is StringToken => t.type === 'string' && !t.formatted && !t.prefix?.includes('b'))) {
+        return undefined;
+    }
+    const values = (tokens as StringToken[]).map(t => t.prefix?.includes('r') ? t.value : decoded(t.value));
+    return values.includes(undefined) ? undefined : values.join('');
+}
+
+const SIMPLE_ESCAPES: Readonly<Record<string, string>> = {
+    '\\': '\\', "'": "'", '"': '"', a: '\x07', b: '\b', f: '\f', n: '\n', r: '\r', t: '\t', v: '\v', '\n': ''
+};
+
+/** The escapes of a non-raw Python `str` literal's contents, decoded; undefined for one that cannot be. */
+export function decoded(contents: string): string | undefined {
+    let out = '';
+    let i = 0;
+    while (i < contents.length) {
+        if (contents[i] !== '\\') {
+            out += contents[i++];
+            continue;
+        }
+        const c = contents[i + 1] ?? '';
+        const hex = { x: 2, u: 4, U: 8 }[c];
+        if (c in SIMPLE_ESCAPES) {
+            out += SIMPLE_ESCAPES[c];
+            i += 2;
+        } else if (hex !== undefined) {
+            const digits = contents.slice(i + 2, i + 2 + hex);
+            if (!new RegExp(`^[0-9a-fA-F]{${hex}}$`).test(digits)) return undefined;
+            const point = Number.parseInt(digits, 16);
+            if (point > 0x10ffff) return undefined;
+            out += String.fromCodePoint(point);
+            i += 2 + hex;
+        } else if (/[0-7]/.test(c)) {
+            const digits = /^[0-7]{1,3}/.exec(contents.slice(i + 1))![0];
+            out += String.fromCodePoint(Number.parseInt(digits, 8));
+            i += 1 + digits.length;
+        } else if (c === 'N') {
+            return undefined;
+        } else {
+            // An escape Python does not know keeps its backslash.
+            out += `\\${c}`;
+            i += 2;
+        }
+    }
+    return out;
 }
 
 /** `tokens` as code, near enough to how they were written, for what cannot be read. */

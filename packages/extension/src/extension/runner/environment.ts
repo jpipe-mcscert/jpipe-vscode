@@ -316,20 +316,29 @@ export class RunnerEnvironment implements vscode.Disposable {
         const states = [this.context.globalState, this.context.workspaceState];
         const [userDone, workspaceDone] = states.map(state => state.get<boolean>(DEVELOPMENT_MIGRATED_KEY) === true);
         if (userDone && workspaceDone) return;
-        const configuration = vscode.workspace.getConfiguration('jpipe', this.folder?.uri);
-        const source = configuration.inspect<string>(LOCAL_SOURCE_SETTING);
-        const mode = configuration.inspect<boolean>(DEVELOPMENT_SETTING);
+        const read = (configuration: vscode.WorkspaceConfiguration) =>
+            ({ source: configuration.inspect<string>(LOCAL_SOURCE_SETTING), mode: configuration.inspect<boolean>(DEVELOPMENT_SETTING) });
+        const shared = vscode.workspace.getConfiguration('jpipe');
+        const { source, mode } = read(shared);
         const scopes = [
-            [userDone, source?.globalValue, mode?.globalValue, vscode.ConfigurationTarget.Global],
-            [workspaceDone, source?.workspaceValue, mode?.workspaceValue, vscode.ConfigurationTarget.Workspace],
-            [workspaceDone, source?.workspaceFolderValue, mode?.workspaceFolderValue, vscode.ConfigurationTarget.WorkspaceFolder]
-        ] as const;
+            { done: userDone, configuration: shared, named: source?.globalValue, switched: mode?.globalValue, target: vscode.ConfigurationTarget.Global, where: 'user' },
+            { done: workspaceDone, configuration: shared, named: source?.workspaceValue, switched: mode?.workspaceValue, target: vscode.ConfigurationTarget.Workspace, where: 'workspace' },
+            // Each folder of a multi-root workspace has settings of its own; a single folder's are the workspace's.
+            ...(vscode.workspace.workspaceFile ? vscode.workspace.workspaceFolders ?? [] : []).map(folder => {
+                const configuration = vscode.workspace.getConfiguration('jpipe', folder.uri);
+                const values = read(configuration);
+                return {
+                    done: workspaceDone, configuration, named: values.source?.workspaceFolderValue, switched: values.mode?.workspaceFolderValue,
+                    target: vscode.ConfigurationTarget.WorkspaceFolder, where: `folder ${folder.name}`
+                };
+            })
+        ];
         try {
             // One scope after another: VS Code writes a settings file at a time, and the log follows the order.
-            for (const [done, named, switched, target] of scopes) {
+            for (const { done, configuration, named, switched, target, where } of scopes) {
                 if (done || typeof named !== 'string' || !named.trim() || switched !== undefined) continue;
                 await configuration.update(DEVELOPMENT_SETTING, true, target); // NOSONAR: sequential on purpose, see above
-                this.logger.info(`Development mode turned on where the local jpipe-runner ${named} was already named (${vscode.ConfigurationTarget[target]} settings).`);
+                this.logger.info(`Development mode turned on where the local jpipe-runner ${named} was already named (${where} settings).`);
             }
             await Promise.all(states.map(state => state.update(DEVELOPMENT_MIGRATED_KEY, true)));
         } catch (err: unknown) {
@@ -961,11 +970,14 @@ export class RunnerEnvironment implements vscode.Disposable {
 
     /** Give an environment the release the settings choose, in place of the one it has. */
     private async changeRelease(status: Extract<EnvironmentStatus, { kind: 'other-release' }>, folder: vscode.WorkspaceFolder | undefined): Promise<void> {
+        // The release the user agreed to, from the status the dialog showed: a check landing while
+        // it was open may have moved the settings on, and must not change what is installed.
+        const requirement = `jpipe-runner==${status.wanted}`;
         if (status.manager) {
-            if (folder) await this.addWithManager(status.manager, folder, this.managerRequirement);
+            if (folder) await this.addWithManager(status.manager, folder, requirement);
             return;
         }
-        await this.runStep({ name: `Install jpipe-runner ${status.wanted}`, ...installRunnerCommand(status.python, this.requirement) }, folder);
+        await this.runStep({ name: `Install jpipe-runner ${status.wanted}`, ...installRunnerCommand(status.python, requirement) }, folder);
     }
 
     /** Install the local runner the settings name, or put a published one back in its place. */
