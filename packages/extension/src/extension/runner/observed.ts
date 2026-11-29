@@ -159,39 +159,42 @@ function classEnd(name: string, start: number): number {
 
 /** The class `name[start..end)`, as `fnmatch.translate` writes it, for JavaScript. */
 function characterClass(name: string, start: number, end: number): string {
-    let stuff: string;
-    if (name.slice(start, end).includes('-')) {
-        const chunks: string[] = [];
-        let i = start;
-        let k = name[start] === '!' ? start + 2 : start + 1;
-        for (;;) {
-            k = name.indexOf('-', k);
-            if (k < 0 || k >= end) break;
-            chunks.push(name.slice(i, k));
-            i = k + 1;
-            k += 3;
-        }
-        const chunk = name.slice(i, end);
-        if (chunk) chunks.push(chunk);
-        else chunks[chunks.length - 1] += '-';
-        // Remove empty ranges, invalid in a regular expression.
-        for (let n = chunks.length - 1; n > 0; n--) {
-            if (chunks[n - 1].at(-1)! > chunks[n][0]) {
-                chunks[n - 1] = chunks[n - 1].slice(0, -1) + chunks[n].slice(1);
-                chunks.splice(n, 1);
-            }
-        }
-        stuff = chunks.map(s => s.replaceAll('\\', String.raw`\\`).replaceAll('-', String.raw`\-`)).join('-');
-    } else {
-        stuff = name.slice(start, end).replaceAll('\\', String.raw`\\`);
-    }
+    const written = name.slice(start, end);
+    const contents = written.includes('-')
+        ? rangeChunks(name, start, end).map(s => s.replaceAll('\\', String.raw`\\`).replaceAll('-', String.raw`\-`)).join('-')
+        : written.replaceAll('\\', String.raw`\\`);
     // What closes a class in JavaScript, which Python's first position allows.
-    stuff = stuff.replaceAll(']', String.raw`\]`);
+    const stuff = contents.replaceAll(']', String.raw`\]`);
     if (stuff === '') return '(?!)';
     if (stuff === '!') return '.';
     if (stuff.startsWith('!')) return `[^${stuff.slice(1)}]`;
     if (stuff.startsWith('^') || stuff.startsWith('[')) return `[\\${stuff}]`;
     return `[${stuff}]`;
+}
+
+/**
+ * The class `name[start..end)` cut at the hyphens that make ranges, as `fnmatch.translate` cuts
+ * it, with the empty ranges (`z-a`), invalid in a regular expression, removed.
+ */
+function rangeChunks(name: string, start: number, end: number): string[] {
+    const chunks: string[] = [];
+    let i = start;
+    let k = name.indexOf('-', name[start] === '!' ? start + 2 : start + 1);
+    while (k >= 0 && k < end) {
+        chunks.push(name.slice(i, k));
+        i = k + 1;
+        k = name.indexOf('-', k + 3);
+    }
+    const chunk = name.slice(i, end);
+    if (chunk) chunks.push(chunk);
+    else chunks[chunks.length - 1] += '-';
+    for (let n = chunks.length - 1; n > 0; n--) {
+        if (chunks[n - 1].at(-1)! > chunks[n][0]) {
+            chunks[n - 1] = chunks[n - 1].slice(0, -1) + chunks[n].slice(1);
+            chunks.splice(n, 1);
+        }
+    }
+    return chunks;
 }
 
 /** Whether `names`, a path below the glob's anchor, is matched by `pattern`'s names. */
