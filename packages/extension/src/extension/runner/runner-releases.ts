@@ -54,7 +54,8 @@ export function choosableReleases(answer: unknown): RunnerRelease[] {
         const uploaded = times[0];
         found.push({ release: { version, ...(uploaded ? { date: uploaded.slice(0, 10) } : {}) }, numbers });
     }
-    return found.sort((a, b) => newerFirst(a.numbers, b.numbers)).map(entry => entry.release);
+    found.sort((a, b) => newerFirst(a.numbers, b.numbers));
+    return found.map(entry => entry.release);
 }
 
 /** One entry of the picker: a release to choose, or `''`, to choose none. */
