@@ -439,10 +439,10 @@ function elementRow(e: ReportElement, report: RunReport, extras: RowExtras = {})
         children: [],
         goTo: `element/${other}`
     })));
-    children.push(...dataflowRows(id, e, elementOf, labelOf));
-    if (e.boundTo) {
-        children.push({ id: `${id}/step`, label: e.boundTo, description: 'step', icon: 'step', children: [], step: e.boundTo });
-    }
+    const step: ResultRow[] = e.boundTo
+        ? [{ id: `${id}/step`, label: e.boundTo, description: 'step', icon: 'step', children: [], step: e.boundTo }]
+        : [];
+    children.push(...dataflowRows(id, e, elementOf, labelOf), ...step);
     // What was observed when its step ran; what would be, when it did not.
     if (e.ran) {
         children.push(...e.artifacts.map((a, i) => artifactRow(`${id}/artifact${i}`, a)));
@@ -488,7 +488,7 @@ function dataflowRows(
             label: value === undefined ? receives : `${receives} = ${shortened(value)}`,
             description: from === null ? 'consumed' : `consumed · from ${labelOf(from)}`,
             tooltip: [
-                `${input.parameter} receives ${input.variable}${from === null ? '' : ` from ${from}`}`,
+                [`${input.parameter} receives ${input.variable}`, from && `from ${from}`].filter(Boolean).join(' '),
                 value
             ].filter(Boolean).join('\n'),
             icon: 'consumes',

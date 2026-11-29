@@ -46,7 +46,10 @@ const isStep = (row: Row): row is StepRow => 'step' in row;
 const isObserved = (row: Row): row is ObservedRow => 'observed' in row;
 const isMatch = (row: Row): row is MatchRow => 'owner' in row;
 /** The element a row is about. */
-const elementOfRow = (row: Row): Element => isMatch(row) ? row.owner.element : 'element' in row ? row.element : row;
+function elementOfRow(row: Row): Element {
+    if (isMatch(row)) return row.owner.element;
+    return 'element' in row ? row.element : row;
+}
 
 /** How long file changes are let settle before what is observed is checked again. */
 const RECHECK_DELAY_MS = 300;
@@ -282,7 +285,7 @@ export class ElementsView implements vscode.TreeDataProvider<Row>, vscode.Dispos
         row_.description = says ? `observes · ${says}` : 'observes';
         row_.iconPath = observedIcon(item, state);
         const receives = item.parameters.length ? `${item.parameters.join(', ')} ← ` : '';
-        row_.tooltip = `${receives}${shown}${says ? `\n${says}` : ''}`;
+        row_.tooltip = [`${receives}${shown}`, says].filter(Boolean).join('\n');
         const file = (item.kind === 'file' && !item.glob) || item.kind === 'json' ? item.path : undefined;
         // A file that is there opens, a JSON one too when its value cannot be read: what is wrong is in it.
         const opens = state?.state === 'found' || state?.state === 'value' ||

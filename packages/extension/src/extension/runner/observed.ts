@@ -50,7 +50,8 @@ export function refusal(written: string): string | undefined {
     if (written.startsWith('/') || written.startsWith('\\') || /^[A-Za-z]:/.test(written)) {
         return 'an absolute path, which jpipe-runner refuses: a path is relative to the library\'s file';
     }
-    const directory = `a directory, which jpipe-runner refuses: observe the files it holds, with a glob such as ${JSON.stringify(`${written.replace(/[/\\]+$/, '')}/**/*`)}`;
+    const glob = JSON.stringify(trimSeparators(written) + '/**/*');
+    const directory = `a directory, which jpipe-runner refuses: observe the files it holds, with a glob such as ${glob}`;
     if (written.endsWith('/') || written.endsWith('\\')) return directory;
     if (written.replace(/\\/g, '/').split('/').some(part => part.includes('**') && part !== '**')) {
         return 'a "**" inside a name, which jpipe-runner refuses: "**" matches any depth only as a whole part of a path';
@@ -64,6 +65,16 @@ export function refusal(written: string): string | undefined {
     if (kept.length === 0 || kept.at(-1) === '..') return directory;
     return undefined;
 }
+
+/** `written` without the separators that end it, as the runner's `rstrip("/\\")`. */
+function trimSeparators(written: string): string {
+    let end = written.length;
+    while (end > 0 && (written[end - 1] === '/' || written[end - 1] === '\\')) end--;
+    return written.slice(0, end);
+}
+
+/** Python's own order of strings, by code point, as `sorted()` gives them: not the locale's. */
+export const byCodePoint = (a: string, b: string): number => Number(a > b) - Number(a < b);
 
 /** `written`, relative to the library at `libraryPath`, as the path it names. */
 function resolved(libraryPath: string, written: string): string {
@@ -115,18 +126,17 @@ function itemOf(observed: Observed, libraryPath: string): ObservedItem {
 /** A name of a path, as a regular expression: `*`, `?`, `[ab]` and `[!ab]`, case sensitive. */
 function nameMatcher(name: string): RegExp {
     let source = '';
-    for (let i = 0; i < name.length; i++) {
+    let i = 0;
+    while (i < name.length) {
         const c = name[i];
+        const end = c === '[' ? name.indexOf(']', i + 2) : -1;
         if (c === '*') source += '[^/]*';
         else if (c === '?') source += '[^/]';
-        else if (c === '[') {
-            const end = name.indexOf(']', i + 2);
-            if (end < 0) { source += '\\['; continue; }
-            let set = name.slice(i + 1, end);
-            if (set.startsWith('!')) set = `^${set.slice(1)}`;
-            source += `[${set.replace(/\\/g, '\\\\')}]`;
-            i = end;
-        } else source += c.replace(/[.+^${}()|\\]/g, '\\$&');
+        else if (end > 0) {
+            const set = name.slice(i + 1, end).replaceAll('\\', String.raw`\\`);
+            source += set.startsWith('!') ? `[^${set.slice(1)}]` : `[${set}]`;
+        } else source += c.replaceAll(/[.+^${}()|[\]\\]/g, String.raw`\$&`);
+        i = end > 0 ? end + 1 : i + 1;
     }
     return new RegExp(`^${source}$`);
 }
@@ -156,7 +166,9 @@ export async function globMatches(globPath: string): Promise<{ files: string[]; 
     const firstWild = names.findIndex(name => GLOB_CHARACTERS.test(name));
     // A bare drive (`C:`) names the drive's current directory to readdir: its root is `C:/`.
     const literal = names.slice(0, firstWild).join('/');
-    const anchor = literal === '' ? '/' : /^[A-Za-z]:$/.test(literal) ? `${literal}/` : literal;
+    let anchor = literal;
+    if (literal === '') anchor = '/';
+    else if (/^[A-Za-z]:$/.test(literal)) anchor = `${literal}/`;
     const pattern = names.slice(firstWild);
     const deep = pattern.includes('**');
     const files: string[] = [];
@@ -170,20 +182,22 @@ export async function globMatches(globPath: string): Promise<{ files: string[]; 
         } catch {
             return;
         }
-        entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+        entries.sort((a, b) => byCodePoint(a.name, b.name));
+        // One entry at a time, depth first: the walk stops at its limits, which a parallel one would overshoot.
         for (const entry of entries) {
             if (++visits > VISIT_LIMIT || files.length >= MATCH_LIMIT) { more = true; return; }
             const names = [...below, entry.name];
             const full = path.join(dir, entry.name);
             if (entry.isDirectory()) {
-                if (!PRUNED.has(entry.name)) await walk(full, names);
-            } else if ((entry.isFile() || (entry.isSymbolicLink() && await isFile(full))) && matchesGlob(pattern, names)) {
+                if (!PRUNED.has(entry.name)) await walk(full, names); // NOSONAR: sequential on purpose, see above
+            } else if (matchesGlob(pattern, names) && (entry.isFile() || (entry.isSymbolicLink() && await isFile(full)))) { // NOSONAR: sequential on purpose
                 files.push(full);
             }
         }
     };
     await walk(anchor, []);
-    return { files: files.sort(), more };
+    files.sort(byCodePoint);
+    return { files, more };
 }
 
 async function isFile(file: string): Promise<boolean> {

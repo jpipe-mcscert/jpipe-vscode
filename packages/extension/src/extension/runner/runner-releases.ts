@@ -46,10 +46,12 @@ export function choosableReleases(answer: unknown): RunnerRelease[] {
         if (!numbers || !meetsMinimum(numbers, MIN_RUNNER) || !Array.isArray(files)) continue;
         const available = files.filter((file: { yanked?: unknown }) => file?.yanked !== true);
         if (available.length === 0) continue;
-        const uploaded = available
+        const times = available
             .map((file: { upload_time_iso_8601?: unknown }) => file?.upload_time_iso_8601)
-            .filter((time): time is string => typeof time === 'string')
-            .sort()[0];
+            .filter((time): time is string => typeof time === 'string');
+        // ISO 8601 times in one zone sort as text: the earliest is the release's date.
+        times.sort((a, b) => Number(a > b) - Number(a < b));
+        const uploaded = times[0];
         found.push({ release: { version, ...(uploaded ? { date: uploaded.slice(0, 10) } : {}) }, numbers });
     }
     return found.sort((a, b) => newerFirst(a.numbers, b.numbers)).map(entry => entry.release);

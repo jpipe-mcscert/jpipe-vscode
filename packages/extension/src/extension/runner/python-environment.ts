@@ -311,15 +311,18 @@ export function environmentStatus(
     }
     // One installed by hand in a managed project is the user's arrangement with their tool.
     if (probe.localSource !== undefined && !manager) return { kind: 'runner-source', python, installed: probe.localSource };
-    if (!probe.hasRunner) return { kind: 'missing-runner', python, ...managed };
-    if (probe.runnerVersion !== undefined && !isRunnerRecentEnough(probe.runnerVersion)) {
-        return { kind: 'missing-runner', python, ...managed, outdated: probe.runnerVersion };
-    }
+    return releaseStatus(probe, release, { python, ...managed }) ?? selected;
+}
+
+/** What is wrong with the release an environment `at` has, given the one chosen, if anything. */
+function releaseStatus(probe: Probe, release: string | undefined, at: { python: string; manager?: Manager }): EnvironmentStatus | undefined {
+    if (!probe.hasRunner) return { kind: 'missing-runner', ...at };
+    const installed = probe.runnerVersion;
+    if (installed === undefined) return undefined;
+    if (!isRunnerRecentEnough(installed)) return { kind: 'missing-runner', ...at, outdated: installed };
     // A copy installed by hand in a managed project is the user's arrangement too: no release is its.
-    if (release !== undefined && probe.localSource === undefined && probe.runnerVersion !== undefined && !isSameRelease(probe.runnerVersion, release)) {
-        return { kind: 'other-release', python, ...managed, installed: probe.runnerVersion, wanted: release };
-    }
-    return selected;
+    if (release === undefined || probe.localSource !== undefined || isSameRelease(installed, release)) return undefined;
+    return { kind: 'other-release', ...at, installed, wanted: release };
 }
 
 /**
@@ -453,12 +456,24 @@ export function environmentReport(facts: EnvironmentFacts, places: { folder?: st
     }
     lines.push(...editorLines(facts, short));
     if (facts.pylance !== undefined) lines.push(pylanceLine(facts.pylance));
-    // Only what the lines above do not already say.
-    if (facts.localSource && (!local || !sameDirectory(local, facts.localSource) || probe?.localBranch !== facts.localBranch)) {
-        lines.push(facts.localBranch ? `Development mode asks for branch ${facts.localBranch} of` : 'Development mode asks for a local copy', `  ${short(facts.localSource)}`);
-    }
+    lines.push(...developmentLines(facts, local, short));
     if (facts.machineRunner) lines.push(`Also on this computer: ${facts.machineRunner}`);
     return lines.join('\n');
+}
+
+/** `branch feat at 1a2b3c4`, or `branch feat` when the commit is not known. */
+function branchAt(branch: string, commit: string | undefined): string {
+    return commit ? `branch ${branch} at ${shortCommit(commit)}` : `branch ${branch}`;
+}
+
+/** What development mode asks for, when the environment's runner lines do not already say it. */
+function developmentLines(facts: EnvironmentFacts, installed: string | undefined, short: (file: string) => string): string[] {
+    const wanted = facts.localSource;
+    if (!wanted) return [];
+    const said = installed !== undefined && sameDirectory(installed, wanted) && facts.probe?.localBranch === facts.localBranch;
+    if (said) return [];
+    const asks = facts.localBranch ? `Development mode asks for branch ${facts.localBranch} of` : 'Development mode asks for a local copy';
+    return [asks, `  ${short(wanted)}`];
 }
 
 /** The report's lines about the jpipe-runner an environment has. */
@@ -467,7 +482,7 @@ function runnerLines(probe: Probe | undefined, declaredLocal: string | undefined
     // The version first, always: a local copy has one too, and it is what a report is read for.
     const version = probe.runnerVersion ?? 'installed';
     const local = probe.localSource;
-    const from = probe.localBranch ? `branch ${probe.localBranch}${probe.localCommit ? ` at ${shortCommit(probe.localCommit)}` : ''}` : 'local copy';
+    const from = probe.localBranch ? branchAt(probe.localBranch, probe.localCommit) : 'local copy';
     const lines = local ? [`jpipe-runner: ${version} (${from})`, `  ${short(local)}`] : [`jpipe-runner: ${version}`];
     if (local && probe.localCommit === undefined && declaredLocal && declaredLocal !== probe.runnerVersion) lines.push(`  now ${declaredLocal}: reinstall it`);
     // Below the recommended release, what upgrading brings, each from the release that brings it.
@@ -586,7 +601,7 @@ function noLocalSourceMessage(status: Extract<EnvironmentStatus, { kind: 'no-loc
 
 /** `branch feat of your local copy (~/jpipe-runner)`, or `your local copy (~/jpipe-runner)`. */
 const localCopy = (status: { wanted?: string; branch?: string }): string =>
-    `${status.branch ? `branch ${status.branch} of ` : ''}your local copy (${status.wanted})`;
+    (status.branch ? `branch ${status.branch} of ` : '') + `your local copy (${status.wanted})`;
 
 function runnerSourceMessage(status: Extract<EnvironmentStatus, { kind: 'runner-source' }>): string {
     if (status.behind) {
@@ -769,10 +784,9 @@ export function parseCommit(stdout: string): string | undefined {
  */
 export function developmentRunnerLabel(probe: Pick<Probe, 'localSource' | 'localBranch' | 'localCommit' | 'runnerVersion'>, short: (file: string) => string = file => file): string | undefined {
     if (probe.localSource === undefined) return undefined;
-    const code = probe.localBranch
-        ? `branch ${probe.localBranch}${probe.localCommit ? ` at ${shortCommit(probe.localCommit)}` : ''}`
-        : 'working copy';
-    return `Development jpipe-runner${probe.runnerVersion ? ` ${probe.runnerVersion}` : ''} · ${short(probe.localSource)} · ${code}`;
+    const code = probe.localBranch ? branchAt(probe.localBranch, probe.localCommit) : 'working copy';
+    const runner = ['Development jpipe-runner', probe.runnerVersion].filter(Boolean).join(' ');
+    return `${runner} · ${short(probe.localSource)} · ${code}`;
 }
 
 /**
