@@ -25,7 +25,7 @@
  * composed model as the compiler builds it, as last saved. It is an indication, not the runner's
  * verdict: the runner, which has the compiled model, remains the authority.
  */
-import type { StepKind } from './library-scan.js';
+import type { Observed, StepKind } from './library-scan.js';
 
 /** A step of a checked library, as the binding needs it. */
 export interface LibraryStep {
@@ -36,6 +36,8 @@ export interface LibraryStep {
     libraryUri: string;
     /** Zero-based line of its decorator. */
     line: number;
+    /** What it declares it observes, as the library scan read it. */
+    observes?: readonly Observed[];
 }
 
 /**

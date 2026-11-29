@@ -18,11 +18,26 @@ export type StepKind = typeof STEP_KINDS[number];
 
 const RUNNER_MODULE = 'jpipe_runner';
 
+/**
+ * One thing a step declares it observes, by the parameter that receives it (jpipe-runner's
+ * `docs/observables.md`): a file or a glob, written as a string or `File(...)`; a value in a JSON
+ * file, `JsonValue(path, pointer)`; an environment variable, `Env(name)`; or anything else, an
+ * observable of the library's own or a value computed at run time, which only running it could
+ * tell, kept as written. Paths are as written, relative to the library's file.
+ */
+export type Observed =
+    | { parameter: string; kind: 'file'; path: string }
+    | { parameter: string; kind: 'json'; path: string; pointer?: string }
+    | { parameter: string; kind: 'env'; name: string }
+    | { parameter: string; kind: 'other'; text: string };
+
 /** A step the file declares. */
 export interface Step {
     kind: StepKind;
     /** The element ids given as string literals; an id computed at run time cannot be read. */
     ids: string[];
+    /** What it declares it observes, in `observes={...}`; empty when it declares nothing. */
+    observes: Observed[];
     /** The decorated function, if the decorator is followed by one. */
     functionName?: string;
     /** Zero-based line of the decorator. */
@@ -159,9 +174,15 @@ function readString(text: string, start: number, formatted: boolean, startLine: 
     return { token: { type: 'string', value: text.slice(contentStart, i), formatted, line: startLine }, line, end: i };
 }
 
-/** The names a file binds to jpipe-runner: decorator names to their kind, and module aliases. */
+/** jpipe-runner's own observables, which an `observes` value may construct. */
+const OBSERVABLES = ['File', 'JsonValue', 'Env'] as const;
+type ObservableClass = typeof OBSERVABLES[number];
+const isObservable = (name: string): name is ObservableClass => (OBSERVABLES as readonly string[]).includes(name);
+
+/** The names a file binds to jpipe-runner: decorator and observable names to what they are, and module aliases. */
 interface Imports {
     decorators: Map<string, StepKind>;
+    observables: Map<string, ObservableClass>;
     modules: Set<string>;
 }
 
@@ -194,7 +215,7 @@ function aliasAfter(tokens: readonly Token[], i: number): string | undefined {
 }
 
 function readImports(lines: readonly Token[][]): Imports {
-    const imports: Imports = { decorators: new Map(), modules: new Set() };
+    const imports: Imports = { decorators: new Map(), observables: new Map(), modules: new Set() };
     for (const tokens of lines) {
         if (isName(tokens[0], 'from') && isName(tokens[1], RUNNER_MODULE) && isName(tokens[2], 'import')) {
             readNamesImported(tokens.slice(3), imports);
@@ -209,6 +230,7 @@ function readNamesImported(rest: readonly Token[], imports: Imports): void {
     const names = rest.filter(t => !isOp(t, '(') && !isOp(t, ')'));
     if (isOp(names[0], '*')) {
         for (const kind of STEP_KINDS) imports.decorators.set(kind, kind);
+        for (const observable of OBSERVABLES) imports.observables.set(observable, observable);
         return;
     }
     for (let i = 0; i < names.length; i++) {
@@ -217,6 +239,7 @@ function readNamesImported(rest: readonly Token[], imports: Imports): void {
         const alias = aliasAfter(names, i);
         if (alias !== undefined) i += 2;
         if (isStepKind(imported.value)) imports.decorators.set(alias ?? imported.value, imported.value);
+        if (isObservable(imported.value)) imports.observables.set(alias ?? imported.value, imported.value);
     }
 }
 
@@ -293,6 +316,112 @@ function endsIds(tokens: readonly Token[], i: number): boolean {
     return (isName(token) && isOp(tokens[i + 1], '=')) || isOp(token, '*') || isOp(token, '**');
 }
 
+/** The arguments of a call whose `(` is at `open`, each as its tokens, split at its own commas. */
+function callArguments(tokens: readonly Token[], open: number): Token[][] {
+    const args: Token[][] = [];
+    let depth = 0;
+    let argument: Token[] = [];
+    for (let i = open + 1; i < tokens.length; i++) {
+        const token = tokens[i];
+        if (depth === 0 && nesting(token) < 0) break;
+        if (depth === 0 && isOp(token, ',')) {
+            args.push(argument);
+            argument = [];
+            continue;
+        }
+        depth += nesting(token);
+        argument.push(token);
+    }
+    if (argument.length > 0) args.push(argument);
+    return args;
+}
+
+/** `tokens` split at the commas of their outermost brackets, `{a, b}` → `a`, `b`. */
+function itemsWithin(tokens: readonly Token[]): Token[][] {
+    return callArguments(tokens, 0);
+}
+
+/** The value of a plain string literal, adjacent literals joined; undefined for anything else. */
+function literal(tokens: readonly Token[]): string | undefined {
+    if (tokens.length === 0 || !tokens.every((t): t is StringToken => t.type === 'string' && !t.formatted)) return undefined;
+    return (tokens as StringToken[]).map(t => t.value).join('');
+}
+
+/** `tokens` as code, near enough to how they were written, for what cannot be read. */
+function asWritten(tokens: readonly Token[]): string {
+    return tokens.map(t => {
+        if (t.type === 'string') return JSON.stringify(t.value);
+        if (t.type === 'op' && t.value === ',') return ', ';
+        return t.type === 'newline' ? '' : t.value;
+    }).join('');
+}
+
+/** The value given to keyword `name` among a call's arguments. */
+function keyword(args: readonly Token[][], name: string): Token[] | undefined {
+    return args.find(a => isName(a[0], name) && isOp(a[1], '='))?.slice(2);
+}
+
+/** Which of jpipe-runner's observables `tokens` construct, and where the call's `(` is. */
+function observableCall(tokens: readonly Token[], imports: Imports): { observable: ObservableClass; open: number } | undefined {
+    const first = tokens[0];
+    if (!isName(first) || !isOp(tokens.at(-1), ')')) return undefined;
+    const named = imports.observables.get(first.value);
+    if (named && isOp(tokens[1], '(')) return { observable: named, open: 1 };
+    const member = tokens[2];
+    if (imports.modules.has(first.value) && isOp(tokens[1], '.') && isName(member) && isObservable(member.value) && isOp(tokens[3], '(')) {
+        return { observable: member.value, open: 3 };
+    }
+    return undefined;
+}
+
+/** What the value `tokens`, given to `parameter`, observes. */
+function observedValue(parameter: string, tokens: readonly Token[], imports: Imports): Observed {
+    const other: Observed = { parameter, kind: 'other', text: asWritten(tokens) };
+    const path = literal(tokens);
+    if (path !== undefined) return { parameter, kind: 'file', path };
+    const call = observableCall(tokens, imports);
+    if (!call) return other;
+    const args = callArguments(tokens, call.open);
+    const positional = args.filter(a => !(isName(a[0]) && isOp(a[1], '=')));
+    const argument = (index: number, name: string): string | undefined => {
+        const given = keyword(args, name) ?? positional[index];
+        return given ? literal(given) : undefined;
+    };
+    if (call.observable === 'Env') {
+        const name = argument(0, 'name');
+        return name === undefined ? other : { parameter, kind: 'env', name };
+    }
+    const file = argument(0, 'path');
+    if (file === undefined) return other;
+    if (call.observable === 'File') return { parameter, kind: 'file', path: file };
+    const pointerGiven = keyword(args, 'pointer') ?? positional[1];
+    const pointer = pointerGiven ? literal(pointerGiven) : undefined;
+    if (pointerGiven && pointer === undefined) return other;
+    return { parameter, kind: 'json', path: file, ...(pointer === undefined ? {} : { pointer }) };
+}
+
+/**
+ * What a decorator whose `(` is at `open` declares its step observes: its `observes={...}`, read
+ * entry by entry. A mapping that is not written out, such as a name bound elsewhere, is one entry
+ * kept as written, under no parameter.
+ */
+function observesOf(tokens: readonly Token[], open: number, imports: Imports): Observed[] {
+    const value = keyword(callArguments(tokens, open), 'observes');
+    if (!value || value.length === 0) return [];
+    if (!isOp(value[0], '{') || !isOp(value.at(-1), '}')) return [{ parameter: '', kind: 'other', text: asWritten(value) }];
+    return itemsWithin(value).flatMap((entry): Observed[] => {
+        let depth = 0;
+        const colon = entry.findIndex(t => {
+            const at = depth === 0 && isOp(t, ':');
+            depth += nesting(t);
+            return at;
+        });
+        if (colon < 0) return [];
+        const parameter = literal(entry.slice(0, colon));
+        return parameter === undefined ? [] : [observedValue(parameter, entry.slice(colon + 1), imports)];
+    });
+}
+
 /** Every step `text` declares, in the order written. */
 export function scanLibrary(text: string): Step[] {
     return scanFile(text).steps;
@@ -324,7 +453,12 @@ function stepsIn(lines: readonly Token[][], imports: Imports): Step[] {
         if (isOp(tokens[0], '@')) {
             const found = decoratorKind(tokens, imports);
             if (found) {
-                pending.push({ kind: found.kind, ids: literalArguments(tokens, found.open), line: tokens[0].line });
+                pending.push({
+                    kind: found.kind,
+                    ids: literalArguments(tokens, found.open),
+                    observes: observesOf(tokens, found.open, imports),
+                    line: tokens[0].line
+                });
             }
             continue;
         }

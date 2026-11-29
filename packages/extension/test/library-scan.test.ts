@@ -193,3 +193,57 @@ describe('a library being written', () => {
         expect(scanFile('# from jpipe_runner import evidence\n').isLibrary).toBe(false);
     });
 });
+
+describe('what a step observes', () => {
+    const observes = (decorator: string, imports = 'from jpipe_runner import Env, File, JsonValue, evidence') =>
+        scanLibrary(`${imports}\n\n${decorator}\ndef step(**kw):\n    pass\n`)[0].observes;
+
+    test('a path or a glob, written as a string or as File(...)', () => {
+        expect(observes('@evidence("e", observes={"log": "build/tests.log", "reports": File("build/*.xml")})')).toEqual([
+            { parameter: 'log', kind: 'file', path: 'build/tests.log' },
+            { parameter: 'reports', kind: 'file', path: 'build/*.xml' }
+        ]);
+    });
+
+    test('a value in a JSON file, with its pointer or without, given by position or by name', () => {
+        expect(observes('@evidence("e", observes={"v": JsonValue("../package.json", "/version"), "doc": JsonValue(path="a.json")})')).toEqual([
+            { parameter: 'v', kind: 'json', path: '../package.json', pointer: '/version' },
+            { parameter: 'doc', kind: 'json', path: 'a.json' }
+        ]);
+    });
+
+    test('an environment variable, whatever else it is given', () => {
+        expect(observes('@evidence("e", observes={"stage": Env("DEPLOY_STAGE", display=True)})'))
+            .toEqual([{ parameter: 'stage', kind: 'env', name: 'DEPLOY_STAGE' }]);
+    });
+
+    test('through the module, or under another name', () => {
+        expect(observes('@jr.evidence("e", observes={"log": jr.File("a.log"), "ci": Variable("CI")})',
+            'import jpipe_runner as jr\nfrom jpipe_runner import Env as Variable')).toEqual([
+            { parameter: 'log', kind: 'file', path: 'a.log' },
+            { parameter: 'ci', kind: 'env', name: 'CI' }
+        ]);
+    });
+
+    test('spread over lines, with a comment, and adjacent literals joined', () => {
+        expect(observes(`@evidence(
+    "e",
+    observes={
+        "log": "build/" "tests.log",  # the CI's log
+    },
+    produces=["ok"],
+)`)).toEqual([{ parameter: 'log', kind: 'file', path: 'build/tests.log' }]);
+    });
+
+    test('what only running the library could tell is kept as written', () => {
+        expect(observes('@evidence("e", observes={"dns": Host("localhost"), "log": f"{ROOT}/a.log"})')).toEqual([
+            { parameter: 'dns', kind: 'other', text: 'Host("localhost")' },
+            { parameter: 'log', kind: 'other', text: expect.any(String) }
+        ]);
+        expect(observes('@evidence("e", observes=SOURCES)')).toEqual([{ parameter: '', kind: 'other', text: 'SOURCES' }]);
+    });
+
+    test('nothing, for a step that declares nothing', () => {
+        expect(observes('@evidence("e")')).toEqual([]);
+    });
+});

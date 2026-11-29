@@ -1,0 +1,235 @@
+/**
+ * What an evidence's step observes, as the activity's Outline lists it under the evidence, and
+ * whether it is there. No VS Code, so it is tested (jpipe-vscode ADR-VSC-0004).
+ *
+ * A step declares what it observes in its decorator, `observes={"log": "build/tests.log"}`, which
+ * the library scan reads without running the library (`library-scan.ts`). Only evidence observes,
+ * so only an evidence has these rows. The rules are jpipe-runner's (its `docs/observables.md`):
+ *
+ * - a path is relative to the file that declares the step, `.` and `..` resolved as text;
+ * - a path holding `*`, `?` or `[` is a glob: `*`, `?` and `[ab]` within one name, `**` as a whole
+ *   name for any number of directories, a trailing `**` for every file below; case sensitive, and a
+ *   name starting with `.` matched like any other;
+ * - what the runner refuses when it imports the library (an absolute path, a directory, `**` inside
+ *   a name, `..` after a wildcard) is said, in its words.
+ *
+ * Whether a file is there is checked on disk, as the files stand: an indication of what a run will
+ * find, not what one found, which the Results view keeps. An environment variable and an
+ * observable of the library's own are read only by the run, and are listed unchecked.
+ */
+import * as fs from 'node:fs/promises';
+import * as path from 'node:path';
+import type { Observed } from './library-scan.js';
+import type { LibraryStep } from './step-binding.js';
+
+/** One thing a step observes, with the parameters that receive it. */
+export type ObservedItem = { key: string; parameters: string[] } & (
+    | { kind: 'file'; path: string; glob: boolean; refused?: string }
+    | { kind: 'json'; path: string; pointer?: string; refused?: string }
+    | { kind: 'env'; name: string }
+    | { kind: 'other'; text: string }
+);
+
+/** What the disk says about an item. */
+export type ObservedState =
+    | { state: 'found'; size: number }
+    | { state: 'matches'; files: string[]; more: boolean }
+    | { state: 'value'; value: string }
+    | { state: 'missing'; reason: string }
+    | { state: 'refused'; reason: string }
+    | { state: 'unchecked'; reason: string };
+
+const GLOB_CHARACTERS = /[*?[]/;
+
+/** Why jpipe-runner refuses the written path `written` when it imports the library, if it does. */
+export function refusal(written: string, glob: boolean): string | undefined {
+    if (path.posix.isAbsolute(written) || path.win32.isAbsolute(written)) {
+        return 'an absolute path, which jpipe-runner refuses: a path is relative to the library\'s file';
+    }
+    if (written.endsWith('/')) return 'a directory, which jpipe-runner refuses: observe the files it holds, with a glob such as "src/**/*"';
+    if (!glob) return undefined;
+    const segments = written.split('/');
+    if (segments.some(segment => segment.includes('**') && segment !== '**')) {
+        return 'a "**" inside a name, which jpipe-runner refuses: "**" matches any depth only as a whole part of a path';
+    }
+    const firstWild = segments.findIndex(segment => GLOB_CHARACTERS.test(segment));
+    if (segments.slice(firstWild).includes('..')) return 'a ".." after a wildcard, which jpipe-runner refuses';
+    return undefined;
+}
+
+/** `written`, relative to the library at `libraryPath`, as the path it names. */
+function resolved(libraryPath: string, written: string): string {
+    return path.resolve(path.dirname(libraryPath), written);
+}
+
+/**
+ * What `steps` observe, each thing once, in the order declared; `pathOf` turns a library's URI into
+ * its path on disk. Two steps of one evidence (which the runner refuses) are both read.
+ */
+export function observedBy(steps: readonly LibraryStep[], pathOf: (uri: string) => string): ObservedItem[] {
+    const items = new Map<string, ObservedItem>();
+    for (const step of steps) {
+        for (const observed of step.observes ?? []) {
+            const item = itemOf(observed, pathOf(step.libraryUri));
+            const known = items.get(item.key) ?? item;
+            if (observed.parameter && !known.parameters.includes(observed.parameter)) known.parameters.push(observed.parameter);
+            items.set(item.key, known);
+        }
+    }
+    return [...items.values()];
+}
+
+function itemOf(observed: Observed, libraryPath: string): ObservedItem {
+    switch (observed.kind) {
+        case 'file': {
+            const glob = GLOB_CHARACTERS.test(observed.path);
+            const refused = refusal(observed.path, glob);
+            const at = refused ? observed.path : resolved(libraryPath, observed.path);
+            return { key: `file:${libraryPath}>${at}`, parameters: [], kind: 'file', path: at, glob, ...(refused ? { refused } : {}) };
+        }
+        case 'json': {
+            const refused = refusal(observed.path, false)
+                ?? (GLOB_CHARACTERS.test(observed.path) ? 'a glob, which a JSON value cannot be read from: it names one file' : undefined);
+            const at = refused ? observed.path : resolved(libraryPath, observed.path);
+            return {
+                key: `json:${libraryPath}>${at}#${observed.pointer ?? ''}`, parameters: [], kind: 'json', path: at,
+                ...(observed.pointer === undefined ? {} : { pointer: observed.pointer }),
+                ...(refused ? { refused } : {})
+            };
+        }
+        case 'env':
+            return { key: `env:${observed.name}`, parameters: [], kind: 'env', name: observed.name };
+        case 'other':
+            return { key: `other:${libraryPath}>${observed.text}`, parameters: [], kind: 'other', text: observed.text };
+    }
+}
+
+/** A name of a path, as a regular expression: `*`, `?`, `[ab]` and `[!ab]`, case sensitive. */
+function nameMatcher(name: string): RegExp {
+    let source = '';
+    for (let i = 0; i < name.length; i++) {
+        const c = name[i];
+        if (c === '*') source += '[^/]*';
+        else if (c === '?') source += '[^/]';
+        else if (c === '[') {
+            const end = name.indexOf(']', i + 2);
+            if (end < 0) { source += '\\['; continue; }
+            let set = name.slice(i + 1, end);
+            if (set.startsWith('!')) set = `^${set.slice(1)}`;
+            source += `[${set.replace(/\\/g, '\\\\')}]`;
+            i = end;
+        } else source += c.replace(/[.+^${}()|\\]/g, '\\$&');
+    }
+    return new RegExp(`^${source}$`);
+}
+
+/** Whether `names`, a path below the glob's anchor, is matched by `pattern`'s names. */
+export function matchesGlob(pattern: readonly string[], names: readonly string[]): boolean {
+    if (pattern.length === 0) return names.length === 0;
+    const [first, ...rest] = pattern;
+    if (first === '**') {
+        // A trailing `**` is every file below: `src/**` is `src/**/*`.
+        if (rest.length === 0) return names.length > 0;
+        return names.some((_, i) => matchesGlob(rest, names.slice(i))) || matchesGlob(rest, names);
+    }
+    return names.length > 0 && nameMatcher(first).test(names[0]) && matchesGlob(rest, names.slice(1));
+}
+
+/** At most this many entries are read while matching a glob, so a wide one cannot stall the view. */
+const VISIT_LIMIT = 20_000;
+/** At most this many matches are kept. */
+const MATCH_LIMIT = 200;
+/** Directories a match is not looked for in: version control, and installed packages, which are vast. */
+const PRUNED = new Set(['.git', 'node_modules']);
+
+/** The files the glob `globPath` (absolute) matches, sorted, and whether some were left out. */
+export async function globMatches(globPath: string): Promise<{ files: string[]; more: boolean }> {
+    const names = globPath.split(path.sep).join('/').split('/');
+    const firstWild = names.findIndex(name => GLOB_CHARACTERS.test(name));
+    const anchor = names.slice(0, firstWild).join('/') || '/';
+    const pattern = names.slice(firstWild);
+    const deep = pattern.includes('**');
+    const files: string[] = [];
+    let visits = 0;
+    let more = false;
+    const walk = async (dir: string, below: string[]): Promise<void> => {
+        if (more || (!deep && below.length >= pattern.length)) return;
+        let entries: import('node:fs').Dirent[];
+        try {
+            entries = await fs.readdir(dir, { withFileTypes: true });
+        } catch {
+            return;
+        }
+        entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+        for (const entry of entries) {
+            if (++visits > VISIT_LIMIT || files.length >= MATCH_LIMIT) { more = true; return; }
+            const names = [...below, entry.name];
+            const full = path.join(dir, entry.name);
+            if (entry.isDirectory()) {
+                if (!PRUNED.has(entry.name)) await walk(full, names);
+            } else if ((entry.isFile() || (entry.isSymbolicLink() && await isFile(full))) && matchesGlob(pattern, names)) {
+                files.push(full);
+            }
+        }
+    };
+    await walk(anchor, []);
+    return { files: files.sort(), more };
+}
+
+async function isFile(file: string): Promise<boolean> {
+    try {
+        return (await fs.stat(file)).isFile();
+    } catch {
+        return false;
+    }
+}
+
+/** How much of a JSON value the view shows. */
+const VALUE_WIDTH = 60;
+/** A JSON file larger than this is not read to show a value. */
+const JSON_LIMIT = 5 * 1024 * 1024;
+
+/** The value `pointer` designates in `document` (RFC 6901), if it designates one. */
+export function atPointer(document: unknown, pointer: string | undefined): { value: unknown } | undefined {
+    if (pointer === undefined || pointer === '') return { value: document };
+    if (!pointer.startsWith('/')) return undefined;
+    let current: unknown = document;
+    for (const raw of pointer.slice(1).split('/')) {
+        const key = raw.replace(/~1/g, '/').replace(/~0/g, '~');
+        if (Array.isArray(current) && /^(0|[1-9]\d*)$/.test(key) && Number(key) < current.length) current = current[Number(key)];
+        else if (current !== null && typeof current === 'object' && !Array.isArray(current) && Object.prototype.hasOwnProperty.call(current, key)) {
+            current = (current as Record<string, unknown>)[key];
+        } else return undefined;
+    }
+    return { value: current };
+}
+
+/** What the disk says about `item`, now. */
+export async function checkItem(item: ObservedItem): Promise<ObservedState> {
+    if (item.kind === 'env') return { state: 'unchecked', reason: 'an environment variable, read when the run starts' };
+    if (item.kind === 'other') return { state: 'unchecked', reason: 'read only when the step runs' };
+    if (item.refused) return { state: 'refused', reason: item.refused };
+    if (item.kind === 'file' && item.glob) {
+        const { files, more } = await globMatches(item.path);
+        return files.length > 0 ? { state: 'matches', files, more } : { state: 'missing', reason: 'matches no file' };
+    }
+    let stat: import('node:fs').Stats;
+    try {
+        stat = await fs.stat(item.path);
+    } catch {
+        return { state: 'missing', reason: 'not found' };
+    }
+    if (!stat.isFile()) return { state: 'missing', reason: 'not a file' };
+    if (item.kind === 'file') return { state: 'found', size: stat.size };
+    if (stat.size > JSON_LIMIT) return { state: 'found', size: stat.size };
+    let document: unknown;
+    try {
+        document = JSON.parse(await fs.readFile(item.path, 'utf8'));
+    } catch {
+        return { state: 'missing', reason: 'not JSON' };
+    }
+    const found = atPointer(document, item.pointer);
+    if (!found) return { state: 'missing', reason: `${item.pointer} designates nothing` };
+    const shown = JSON.stringify(found.value) ?? 'null';
+    return { state: 'value', value: shown.length > VALUE_WIDTH ? `${shown.slice(0, VALUE_WIDTH - 1)}…` : shown };
+}

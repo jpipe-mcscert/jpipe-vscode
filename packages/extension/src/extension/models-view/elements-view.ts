@@ -18,6 +18,7 @@ import {
     type ElementList
 } from './elements-tree.js';
 import { TreeLoader } from './tree-loader.js';
+import { checkItem, observedBy, type ObservedItem, type ObservedState } from '../runner/observed.js';
 
 export const ELEMENTS_VIEW_ID = 'jpipe.elements';
 
@@ -27,9 +28,28 @@ interface StepRow {
     step: LibraryStep;
 }
 
-type Row = Element | StepRow;
+/** Something an element's step observes, under the element, with what the disk says once checked. */
+interface ObservedRow {
+    element: Element;
+    observed: { item: ObservedItem; state?: ObservedState };
+}
+
+/** A file a glob an element observes matches. */
+interface MatchRow {
+    owner: ObservedRow;
+    file: string;
+}
+
+type Row = Element | StepRow | ObservedRow | MatchRow;
 
 const isStep = (row: Row): row is StepRow => 'step' in row;
+const isObserved = (row: Row): row is ObservedRow => 'observed' in row;
+const isMatch = (row: Row): row is MatchRow => 'owner' in row;
+/** The element a row is about. */
+const elementOfRow = (row: Row): Element => isMatch(row) ? row.owner.element : 'element' in row ? row.element : row;
+
+/** How long file changes are let settle before what is observed is checked again. */
+const RECHECK_DELAY_MS = 300;
 
 const NO_BINDINGS: Bindings = { steps: new Map(), divergent: new Map(), ambiguous: new Map() };
 
@@ -46,7 +66,8 @@ const NO_BINDINGS: Bindings = { steps: new Map(), divergent: new Map(), ambiguou
  * for whole, as for a model built on a composition the compiler has not built yet, says so, and is
  * asked for again when its file is checked again, which a compiler report arriving does. Once a
  * library is checked, each element has under it the steps implementing it, as `step-binding.ts`
- * works them out.
+ * works them out, then what those steps observe, checked on disk as the files change
+ * (`observed.ts`): only evidence observes, so only an evidence has those rows.
  */
 export class ElementsView implements vscode.TreeDataProvider<Row>, vscode.Disposable {
     private readonly changeEmitter = new vscode.EventEmitter<undefined>();
@@ -67,6 +88,11 @@ export class ElementsView implements vscode.TreeDataProvider<Row>, vscode.Dispos
     private bindings: Bindings = NO_BINDINGS;
     /** Whether any library was checked when the steps were bound: what "no step" is said against. */
     private anyChecked = false;
+    /** What each element's steps observe, by element id, in the order declared. */
+    private observed = new Map<string, ObservedRow[]>();
+    /** Counts the checks, so a slow one does not overwrite a newer one. */
+    private checks = 0;
+    private recheckTimer: ReturnType<typeof setTimeout> | undefined;
 
     constructor(
         private readonly client: LanguageClient,
@@ -101,8 +127,9 @@ export class ElementsView implements vscode.TreeDataProvider<Row>, vscode.Dispos
             this.view.onDidChangeSelection(e => {
                 // A step counts as its element, so moving the cursor within that element leaves it selected.
                 const row = e.selection[0];
-                if (row) this.selectedId = isStep(row) ? row.element.id : row.id;
+                if (row) this.selectedId = elementOfRow(row).id;
             }),
+            ...this.watchObserved(),
             this.view.onDidChangeVisibility(e => {
                 if (e.visible && this.loader.isStale) this.refresh();
             }),
@@ -161,21 +188,101 @@ export class ElementsView implements vscode.TreeDataProvider<Row>, vscode.Dispos
         this.bindings = this.model && this.elements
             ? bindSteps(this.model.name, this.elements, this.libraries.checkedSteps())
             : NO_BINDINGS;
+        const pathOf = (uri: string): string => vscode.Uri.parse(uri).fsPath;
+        this.observed = new Map((this.elements ?? []).map(element => [
+            element.id,
+            observedBy(this.bindings.steps.get(element.id) ?? [], pathOf).map(item => ({ element, observed: { item } }))
+        ]));
+        void this.check();
+    }
+
+    /** Check on disk what every element observes, then show it. */
+    private async check(): Promise<void> {
+        const check = ++this.checks;
+        const rows = [...this.observed.values()].flat();
+        const states = await Promise.all(rows.map(row => checkItem(row.observed.item).catch((): undefined => undefined)));
+        if (check !== this.checks) return;
+        rows.forEach((row, i) => { row.observed.state = states[i]; });
+        if (rows.length > 0) this.changeEmitter.fire(undefined);
+    }
+
+    /** A change to a file some element observes, or could once it exists, checks again. */
+    private watchObserved(): vscode.Disposable[] {
+        const watcher = vscode.workspace.createFileSystemWatcher('**/*');
+        const changed = (uri: vscode.Uri): void => {
+            if (!this.observes(uri.fsPath)) return;
+            clearTimeout(this.recheckTimer);
+            this.recheckTimer = setTimeout(() => void this.check(), RECHECK_DELAY_MS);
+        };
+        return [watcher, watcher.onDidCreate(changed), watcher.onDidDelete(changed), watcher.onDidChange(changed),
+            { dispose: () => clearTimeout(this.recheckTimer) }];
+    }
+
+    private observes(file: string): boolean {
+        return [...this.observed.values()].flat().some(({ observed: { item } }) => {
+            if (item.kind !== 'file' && item.kind !== 'json') return false;
+            if (item.kind === 'file' && item.glob) return file.startsWith(item.path.slice(0, item.path.search(/[*?[]/)));
+            return file === item.path;
+        });
     }
 
     async getChildren(row?: Row): Promise<Row[]> {
-        if (row) return isStep(row) ? [] : stepsUnder(bindingOf(this.bindings, row.id)).map(step => ({ element: row, step }));
+        if (row && isObserved(row)) {
+            const state = row.observed.state;
+            return state?.state === 'matches' ? state.files.map(file => ({ owner: row, file })) : [];
+        }
+        if (row && !isStep(row) && !isMatch(row)) {
+            return [
+                ...stepsUnder(bindingOf(this.bindings, row.id)).map((step): Row => ({ element: row, step })),
+                ...(this.observed.get(row.id) ?? [])
+            ];
+        }
+        if (row) return [];
         await this.loader.loaded();
         setTimeout(() => void this.revealElementAtCursor(), 0);
         return this.elements ?? [];
     }
 
-    getParent(row: Row): Element | undefined {
-        return isStep(row) ? row.element : undefined;
+    getParent(row: Row): Row | undefined {
+        if (isMatch(row)) return row.owner;
+        return isStep(row) || isObserved(row) ? row.element : undefined;
     }
 
     getTreeItem(row: Row): vscode.TreeItem {
+        if (isMatch(row)) return this.matchItem(row);
+        if (isObserved(row)) return this.observedItem(row);
         return isStep(row) ? this.stepItem(row) : this.elementItem(row);
+    }
+
+    /** Something a step observes: what it is, what the disk says, and a click that opens the file. */
+    private observedItem(row: ObservedRow): vscode.TreeItem {
+        const { item, state } = row.observed;
+        const shown = observedLabel(item);
+        const row_ = new vscode.TreeItem(shown, state?.state === 'matches'
+            ? vscode.TreeItemCollapsibleState.Collapsed
+            : vscode.TreeItemCollapsibleState.None);
+        row_.id = `${row.element.id}>observes>${item.key}`;
+        const says = stateText(state);
+        row_.description = says ? `observes · ${says}` : 'observes';
+        row_.iconPath = observedIcon(item, state);
+        const receives = item.parameters.length ? `${item.parameters.join(', ')} ← ` : '';
+        row_.tooltip = `${receives}${shown}${says ? `\n${says}` : ''}`;
+        const file = (item.kind === 'file' && !item.glob) || item.kind === 'json' ? item.path : undefined;
+        if (file && (state?.state === 'found' || state?.state === 'value' || (state?.state === 'missing' && state.reason !== 'not found'))) {
+            row_.command = { command: 'vscode.open', title: 'Open', arguments: [vscode.Uri.file(file)] };
+        }
+        return row_;
+    }
+
+    /** A file a glob matches, which opens. */
+    private matchItem(row: MatchRow): vscode.TreeItem {
+        const uri = vscode.Uri.file(row.file);
+        const item = new vscode.TreeItem(vscode.workspace.asRelativePath(uri), vscode.TreeItemCollapsibleState.None);
+        item.id = `${row.owner.element.id}>observes>${row.owner.observed.item.key}>${row.file}`;
+        item.resourceUri = uri;
+        item.iconPath = vscode.ThemeIcon.File;
+        item.command = { command: 'vscode.open', title: 'Open', arguments: [uri] };
+        return item;
     }
 
     /** A step: the function, the library it is in, and a click that opens it there. */
@@ -200,7 +307,7 @@ export class ElementsView implements vscode.TreeDataProvider<Row>, vscode.Dispos
     private elementItem(element: Element): vscode.TreeItem {
         const binding = bindingOf(this.bindings, element.id);
         // Open by default: the steps are what a checked library is looked at for.
-        const item = new vscode.TreeItem(elementLabel(element), stepsUnder(binding).length
+        const item = new vscode.TreeItem(elementLabel(element), stepsUnder(binding).length || this.observed.get(element.id)?.length
             ? vscode.TreeItemCollapsibleState.Expanded
             : vscode.TreeItemCollapsibleState.None);
         item.id = element.id;
@@ -242,5 +349,47 @@ export class ElementsView implements vscode.TreeDataProvider<Row>, vscode.Dispos
     dispose(): void {
         this.loader.dispose();
         for (const d of this.disposables) d.dispose();
+    }
+}
+
+/** What an observed thing is called in its row: a path as the workspace names it, or as written. */
+function observedLabel(item: ObservedItem): string {
+    switch (item.kind) {
+        case 'file': return item.refused ? item.path : vscode.workspace.asRelativePath(item.path);
+        case 'json': {
+            const file = item.refused ? item.path : vscode.workspace.asRelativePath(item.path);
+            return item.pointer ? `${file}#${item.pointer}` : file;
+        }
+        case 'env': return `env:${item.name}`;
+        case 'other': return item.text;
+    }
+}
+
+/** What the disk says, in words; nothing while it is being checked. */
+function stateText(state: ObservedState | undefined): string | undefined {
+    if (!state) return undefined;
+    switch (state.state) {
+        case 'found': return sizeText(state.size);
+        case 'matches': return `${state.files.length}${state.more ? '+' : ''} file${state.files.length === 1 && !state.more ? '' : 's'}`;
+        case 'value': return `= ${state.value}`;
+        default: return state.reason;
+    }
+}
+
+function sizeText(bytes: number): string {
+    if (bytes < 1024) return `${bytes} B`;
+    return bytes < 1024 * 1024 ? `${(bytes / 1024).toFixed(1)} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+}
+
+/** A glyph for each kind, and a warning, in the warning colour, for what a run will not reach. */
+function observedIcon(item: ObservedItem, state: ObservedState | undefined): vscode.ThemeIcon {
+    if (state?.state === 'missing' || state?.state === 'refused') {
+        return new vscode.ThemeIcon('warning', new vscode.ThemeColor('list.warningForeground'));
+    }
+    switch (item.kind) {
+        case 'file': return new vscode.ThemeIcon(item.glob ? 'files' : 'file');
+        case 'json': return new vscode.ThemeIcon('json');
+        case 'env': return new vscode.ThemeIcon('symbol-constant');
+        case 'other': return new vscode.ThemeIcon('eye');
     }
 }

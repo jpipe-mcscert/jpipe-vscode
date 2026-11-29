@@ -74,7 +74,8 @@ jpipe-vscode/                   ← monorepo root (npm workspaces)
             run-limit.ts        ← at most two compiler reports at a time, for the language server (tested)
           workspace-paths.ts    ← `[root:]relative/path` setting entries ↔ URIs (exclusions, libraries)
           runner/               ← running justifications with jpipe-runner (ADR-VSC-0025)
-            library-scan.ts     ← finds step libraries by reading Python, never importing it (tested)
+            library-scan.ts     ← finds step libraries by reading Python, never importing it: ids and `observes` (tested)
+            observed.ts         ← what an evidence's step observes, resolved and checked on disk, for the Outline (tested)
             step-binding.ts     ← the runner's id → element binding rules, for the Outline (tested)
             runner-invocation.ts ← which runner program, which arguments, `--jobs` from the jobs setting (tested; ADR-VSC-0035)
             runner-releases.ts  ← the releases PyPI lists, as the release picker shows them (tested; ADR-VSC-0036)
@@ -103,7 +104,7 @@ jpipe-vscode/                   ← monorepo root (npm workspaces)
             models-tree.ts      ← requests + tree shape, vscode-free (tested)
             new-model.ts        ← New Justification/Template decisions, vscode-free (tested)
             new-model-flow.ts   ← the name input box and the edits it makes
-            elements-view.ts    ← the activity's Outline: elements of the model selected in Models
+            elements-view.ts    ← the activity's Outline: elements of the model selected in Models, their steps, what evidence observes
             elements-tree.ts    ← that model's elements as the server lists them (`jpipe/modelContents`), as rows, vscode-free (tested)
             tree-loader.ts      ← when Models and the Outline ask the server again: now, when shown, after a pause (tested)
         webview/                ← browser code. DOM only — no `vscode`, no node: (ADR-VSC-0003)
