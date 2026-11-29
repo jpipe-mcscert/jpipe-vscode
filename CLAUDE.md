@@ -43,6 +43,7 @@ jpipe-vscode/                   ← monorepo root (npm workspaces)
         jpipe-utils.ts          ← getAllElements / getLocalElements (AST helpers)
         jpipe-model-contents.ts ← a model's elements, for every rule and provider: declared or compiled, or *cannot tell* (ADR-VSC-0034)
         jpipe-compiler-report.ts ← the compiler's `diagnostic -f json` report, asked of the client, never waited for (its file is checked again on arrival), cached per file until a save (ADR-VSC-0034)
+        jpipe-contents-request.ts ← `jpipe/modelContents`: `contentsOf` as rows, what the Outline and the Run panel list and open (ADR-VSC-0034)
         jpipe-overrides.ts      ← what an override names among inherited elements, bound as the compiler binds ids
         jpipe-glob.ts           ← Java-NIO glob matcher for `load` patterns (ADR-VSC-0007)
         code-actions/           ← one module per quick-fix/refactoring, aggregated by index.ts
@@ -57,7 +58,7 @@ jpipe-vscode/                   ← monorepo root (npm workspaces)
       src/
         extension/              ← extension host. The only place `vscode` may be imported.
           main.ts               ← activate/deactivate: constructs and wires, nothing else
-          commands.ts           ← the 37 contributed commands, as a table (ADR-VSC-0017)
+          commands.ts           ← the 39 contributed commands, as a table (ADR-VSC-0017)
           exclusion-commands.ts ← the exclusion flows and their failure messages
           exclusions.ts         ← excluded-path manager, decorations, code lenses
           process-launcher.ts   ← Windows command resolution, cmd.exe escaping, running a program (tested)
@@ -73,9 +74,12 @@ jpipe-vscode/                   ← monorepo root (npm workspaces)
             run-limit.ts        ← at most two compiler reports at a time, for the language server (tested)
           workspace-paths.ts    ← `[root:]relative/path` setting entries ↔ URIs (exclusions, libraries)
           runner/               ← running justifications with jpipe-runner (ADR-VSC-0025)
-            library-scan.ts     ← finds step libraries by reading Python, never importing it (tested)
+            library-scan.ts     ← finds step libraries by reading Python, never importing it: ids and `observes` (tested)
+            observed.ts         ← what an evidence's step observes, resolved and checked on disk, for the Outline (tested)
             step-binding.ts     ← the runner's id → element binding rules, for the Outline (tested)
             runner-invocation.ts ← which runner program, which arguments, `--jobs` from the jobs setting (tested; ADR-VSC-0035)
+            runner-releases.ts  ← the releases PyPI lists, as the release picker shows them (tested; ADR-VSC-0036)
+            release-picker.ts   ← Choose jpipe-runner Release…: fetch, pick, write the version setting, Set Up
             libraries-view.ts   ← the Libraries view; checkboxes = `jpipe.runner.libraries`
             run-model.ts        ← ▶ and ✓: compile to JSON, launch the runner as a VS Code task, hand its report and drawings to the session
             run-report.ts       ← the runner's JSON report → the rows of the Results view (tested; ADR-VSC-0029)
@@ -85,7 +89,7 @@ jpipe-vscode/                   ← monorepo root (npm workspaces)
             run-panel.ts        ← the Run panel beside the editor: lifecycle, messages, open element, save drawing
             run-shell.ts        ← the Run panel's HTML shell
             results-view.ts     ← the Results view, in the bottom panel; opened from the Run panel
-            python-environment.ts ← which environment is the workspace's own? can it run steps? which fix? (tested; ADR-VSC-0026)
+            python-environment.ts ← which environment is the workspace's own? can it run steps? which fix? the chosen release, development mode's copy or branch (tested; ADR-VSC-0026, ADR-VSC-0036)
             pylance.ts          ← is Pylance installed? install it. Wanted, never declared (ADR-VSC-0032)
             environment.ts      ← finds that environment, points the Python extension at it, asks consent, runs fixes
             step-terminal.ts    ← runs a fix step itself, shown in a task's terminal: a task cannot unset an inherited variable
@@ -100,8 +104,8 @@ jpipe-vscode/                   ← monorepo root (npm workspaces)
             models-tree.ts      ← requests + tree shape, vscode-free (tested)
             new-model.ts        ← New Justification/Template decisions, vscode-free (tested)
             new-model-flow.ts   ← the name input box and the edits it makes
-            elements-view.ts    ← the activity's Outline: elements of the model selected in Models
-            elements-tree.ts    ← that model's own and inherited elements, vscode-free (tested)
+            elements-view.ts    ← the activity's Outline: elements of the model selected in Models, their steps, what evidence observes
+            elements-tree.ts    ← that model's elements as the server lists them (`jpipe/modelContents`), as rows, vscode-free (tested)
             tree-loader.ts      ← when Models and the Outline ask the server again: now, when shown, after a pause (tested)
         webview/                ← browser code. DOM only — no `vscode`, no node: (ADR-VSC-0003)
           preview.ts            ← preview page: modes, banners, highlight, message dispatch
@@ -259,7 +263,7 @@ packaging, so a red suite blocks the VSIX.
 
 ### `packages/language/test/`
 
-30 files, integration-style: they import `'jpipe-language'`, which resolves through the package's
+31 files, integration-style: they import `'jpipe-language'`, which resolves through the package's
 `exports` map to the **built** `out/index.js`, and drive the LSP through Langium's test helpers.
 `parsing.test.ts`, `linking.test.ts` and `validating.test.ts` are the core three; the rest cover
 completion, code actions, renaming, globs, layout, hovering, symbols and semantic tokens.
@@ -290,7 +294,7 @@ ADR-VSC-0004.
 
 ## VS Code Commands
 
-`packages/extension/package.json` is the source of truth — it declares **37** commands, with
+`packages/extension/package.json` is the source of truth — it declares **39** commands, with
 their menu placement and `when`-clauses. The ones worth knowing:
 
 | Command ID | Title |
@@ -299,6 +303,7 @@ their menu placement and `when`-clauses. The ones worth knowing:
 | `jpipe.export` | Export Diagram (default format) |
 | `jpipe.downloadSVG` / `PNG` / `JPEG` / `JSON` / `DOT` / `Python` / `JPIPE` | Export as … (the `jpipe.exportAs` submenu) |
 | `jpipe.checkInstallation` | Check jPipe Installation |
+| `jpipe.openSettings` | Open Settings: the gear ending the Models title, and the preview's settings button |
 | `jpipe.installFromRelease` | Install Compiler from GitHub Release |
 | `jpipe.selectJarFile` | Select Compiler JAR File… (also linked from the `jpipe.jarFile` setting) |
 | `jpipe.addExcludedDirectory` / `removeExcludedPath` | Manage excluded paths |
@@ -311,7 +316,8 @@ their menu placement and `when`-clauses. The ones worth knowing:
 | `jpipe.libraries.new` / `checkAll` / `uncheckAll` / `refresh` | Libraries view toolbar |
 | `jpipe.runLibrary` / `checkLibrary` | Run as jPipe / Check as jPipe Library: the ▶ menu (`editor/title/run`) of a Python file that is a checked library; act on the model selected in Models, with every checked library (ADR-VSC-0029) |
 | `jpipe.results.showOutput` | Results view toolbar: the terminal the last run printed in (ADR-VSC-0029) |
-| `jpipe.runner.fixEnvironment` / `checkEnvironment` | Set up / check the workspace's Python environment for runs (linked from the `jpipe.runner.environment` setting; ADR-VSC-0026) |
+| `jpipe.runner.fixEnvironment` / `checkEnvironment` | Set up / check the workspace's Python environment for runs (linked from the runner's settings; ADR-VSC-0026) |
+| `jpipe.runner.selectVersion` | Choose jpipe-runner Release…: a release from PyPI, linked from the `jpipe.runner.version` setting (ADR-VSC-0036) |
 
 Settings groups are titled `jPipe › <Tool> › <Group>` (`Compiler` or `Runner`, each starting with `General`), because VS Code has one level of groups; a new group follows it (ADR-VSC-0028, held by `test/settings.test.ts`). Setting identifiers never change with a group's title.
 
@@ -356,4 +362,4 @@ missing, exit 4, no report) is launched once more without the drawing (ADR-VSC-0
 - The extension bundle is CJS (esbuild converts it); the language server stays ESM.
 - Langium services are wired via constructor injection; access shared services through the injected `JpipeServices` handle, not via global imports.
 - AST node type guards (`isJustification`, `isTemplate`, etc.) come from `./generated/ast.js` — use them instead of `instanceof` or `.$type` comparisons.
-- A rule or provider that needs a model's whole element list asks `ModelContents.contentsOf`, never `getAllElements` or `expandedElements` (ADR-VSC-0034, held by `test/model-contents.test.ts`). `getLocalElements` is for what a model declares itself.
+- A rule or provider that needs a model's whole element list asks `ModelContents.contentsOf`, never `getAllElements` or `expandedElements` (ADR-VSC-0034, held by `test/model-contents.test.ts`). `getLocalElements` is for what a model declares itself. The client asks the server the same question, `jpipe/modelContents`; it never walks `implements` or binds overrides itself.

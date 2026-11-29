@@ -44,6 +44,32 @@ describe('an id designates an element', () => {
     test('a qualified id names the justification, then the element', () => {
         expect(designates('release:release:e1', 'release', ['release:e1'])).toBe('release:e1');
     });
+
+    // jpipe-runner's own cases (`tests/unit/test_binding.py`): an element answers to its aliases too.
+    test('an alias designates the element it was merged into, exactly or by a tail', () => {
+        const unified = ['rigor:unified_0', 'rigor:r17:e_metric', 'rigor:r18:e'] as const;
+        const elements = [unified, 'rigor:C1'];
+        expect(designates('rigor:r17:e_metric', 'rigor', elements)).toBe('rigor:unified_0');
+        expect(designates('r18:e', 'rigor', elements)).toBe('rigor:unified_0');
+        expect(designates('e_metric', 'rigor', elements)).toBe('rigor:unified_0');
+        expect(designates('C1', 'rigor', elements)).toBe('rigor:C1');
+    });
+
+    test.each([
+        ['through ids', ['rigor:r17:e', 'perf:r5:e']],
+        ['through aliases', [['rigor:unified_0', 'rigor:r17:e'], ['perf:unified_1', 'perf:r5:e']]]
+    ] as const)('a tail of two elements is ambiguous, %s', (_case, elements) => {
+        expect(designates('e', 'j', elements)).toBeUndefined();
+        expect(candidates('e', 'j', elements)).toHaveLength(2);
+    });
+
+    test('a tail of two ids of one element is not ambiguous', () => {
+        expect(designates('e', 'rigor', [['rigor:unified_0', 'rigor:r17:e', 'perf:r5:e']])).toBe('rigor:unified_0');
+    });
+
+    test('an exact alias wins over another element\'s tail', () => {
+        expect(designates('a:e', 'j', [['j:unified_0', 'a:e'], 'j:x:a:e'])).toBe('j:unified_0');
+    });
 });
 
 describe('binding a model\'s elements', () => {
@@ -131,6 +157,28 @@ describe('binding a model\'s elements', () => {
         expect(stepProblem(bindingOf(bound, 'e2'), split)).toBe('Its ids designate e1, e2, so it implements none of them: write one step for each');
         expect(stepProblem(bindingOf(bound, 'a:x'), either)).toBe('Its id "x" may mean a:x, b:x: use a longer id');
         expect(stepProblem(bindingOf(bound, 'e1'), own)).toBeUndefined();
+    });
+
+    test('a step written for a model a composition is built from binds the element it was merged into', () => {
+        // `assemble(a, b)` merges `a:e` and `b:e` into `unified_0`, as `both` in the compiler's own examples.
+        const both = [{ id: 'unified_0', aliases: ['a:e', 'b:e'] }, 'a:s', 'b:s', 'assembleConclusion'];
+        const bound = bindSteps('both', both, [step(['a:e'], 'tests'), step(['b:s'], 'check', 'strategy')]);
+        expect(bound.steps.get('unified_0')!.map(s => s.functionName)).toEqual(['tests']);
+        expect(bound.steps.get('b:s')!.map(s => s.functionName)).toEqual(['check']);
+        expect(bound.ambiguous.size).toBe(0);
+    });
+
+    test('a tail an id and another element\'s alias share is ambiguous', () => {
+        const either = step(['e'], 'either');
+        const bound = bindSteps('j', [{ id: 'unified_0', aliases: ['a:e'] }, 'c:e'], [either]);
+        expect(bound.steps.size).toBe(0);
+        expect([...bound.ambiguous.keys()]).toEqual(['unified_0', 'c:e']);
+    });
+
+    test('a step\'s ids that are aliases of one element bind it once', () => {
+        const bound = bindSteps('both', [{ id: 'unified_0', aliases: ['a:e', 'b:e'] }], [step(['a:e', 'b:e'], 'tests')]);
+        expect(bound.steps.get('unified_0')).toHaveLength(1);
+        expect(bound.divergent.size).toBe(0);
     });
 
     test('an override of a template\'s @support binds through its qualified id', () => {

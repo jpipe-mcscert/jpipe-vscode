@@ -3,26 +3,29 @@
  * decide it, worked out ahead of a run so the Outline can show it.
  *
  * The rules are jpipe-runner's (its ADR-0007, "Binding: how an id designates an element" in its
- * authoring guide). An element's id is the one the compiler exports, `release:e1` for `e1` in
- * `justification release`, and a step id designates it by the first rule that matches:
+ * authoring guide). An element answers to the id the compiler exports, `release:e1` for `e1` in
+ * `justification release`, and to its aliases, the ids an operator merged into it, exported the
+ * same way. A step id designates it by the first rule that matches:
  *
- * 1. **exact** — it is the element's id;
- * 2. **qualified** — it is `<justification>:<element id>`;
- * 3. **suffix** — it is a strictly shorter tail of the element's id, cut at `:`. A tail shared by
- *    two elements designates neither: the runner reports it (`V01E`).
+ * 1. **exact** — it is the element's id, or one of its aliases;
+ * 2. **qualified** — it is `<justification>:<id>`, `<id>` being exact;
+ * 3. **suffix** — it is a strictly shorter tail, cut at `:`, of the element's id or of an alias. A
+ *    tail that ends the ids of several elements designates none of them: the runner reports it
+ *    (`V01E`). One that ends several ids of a single element designates it.
  *
  * An id that designates no element is no problem: a library may implement more than one model, and
  * its step is left out of this one (jpipe-runner ADR-0041).
  *
  * An inherited element is exported the same way, under its qualified id: `release:lib:T:e1` for
  * `e1` of a template `T` loaded as `lib`, so a step written for `e1` reaches it by the suffix rule.
+ * A step written for a model a composition is built from reaches the composed element by an alias:
+ * `a:e` for the `unified_0` that `assemble(a, b)` merged it into.
  *
- * This is an indication, not the runner's verdict. It does not see the elements a composition
- * produces, the aliases the compiler adds, or how the compiler flattens an override made by a
- * template in the middle of a chain; the runner, which has the compiled model, remains the
- * authority.
+ * The elements and their aliases are the language server's (`jpipe/modelContents`), so this sees a
+ * composed model as the compiler builds it, as last saved. It is an indication, not the runner's
+ * verdict: the runner, which has the compiled model, remains the authority.
  */
-import type { StepKind } from './library-scan.js';
+import type { Observed, StepKind } from './library-scan.js';
 
 /** A step of a checked library, as the binding needs it. */
 export interface LibraryStep {
@@ -33,24 +36,43 @@ export interface LibraryStep {
     libraryUri: string;
     /** Zero-based line of its decorator. */
     line: number;
+    /** What it declares it observes, as the library scan read it. */
+    observes?: readonly Observed[];
 }
 
 /**
- * The elements a step id may designate among `elementIds` (the compiler's ids): none, the one it
- * designates, or, for a tail several of them share, all of those, of which it designates none.
+ * An element as a step id designates it: the ids it answers to, as the compiler exports them, its
+ * own first and then its aliases. A lone string is an element without aliases.
  */
-export function candidates(stepId: string, modelName: string, elementIds: readonly string[]): string[] {
-    if (elementIds.includes(stepId)) return [stepId];
-    const qualified = elementIds.find(id => `${modelName}:${id}` === stepId);
-    if (qualified) return [qualified];
-    return elementIds.filter(id => id.length > stepId.length && id.endsWith(`:${stepId}`));
+export type ExportedIds = string | readonly [id: string, ...aliases: string[]];
+
+const idsOf = (element: ExportedIds): readonly string[] => typeof element === 'string' ? [element] : element;
+
+/** Whether `stepId` is a strictly shorter tail of `id`, cut at `:`. */
+const isTail = (stepId: string, id: string): boolean => id.length > stepId.length && id.endsWith(`:${stepId}`);
+
+/**
+ * The elements a step id may designate among `elements`, each by its own exported id: none, the
+ * one it designates, or, for a tail several of them share, all of those, of which it designates none.
+ */
+export function candidates(stepId: string, modelName: string, elements: readonly ExportedIds[]): string[] {
+    const matching = (matches: (id: string) => boolean): string[] =>
+        elements.filter(element => idsOf(element).some(matches)).map(element => idsOf(element)[0]);
+    const exact = matching(id => id === stepId);
+    if (exact.length) return exact;
+    const qualified = matching(id => `${modelName}:${id}` === stepId);
+    if (qualified.length) return qualified;
+    return matching(id => isTail(stepId, id));
 }
 
-/** The element a step id designates among `elementIds` (the compiler's ids), if exactly one. */
-export function designates(stepId: string, modelName: string, elementIds: readonly string[]): string | undefined {
-    const found = candidates(stepId, modelName, elementIds);
+/** The element a step id designates among `elements`, by its own exported id, if exactly one. */
+export function designates(stepId: string, modelName: string, elements: readonly ExportedIds[]): string | undefined {
+    const found = candidates(stepId, modelName, elements);
     return found.length === 1 ? found[0] : undefined;
 }
+
+/** An element of the model, by its id in the model (`e1`), with the ids merged into it. */
+export type ModelElementIds = string | { readonly id: string; readonly aliases?: readonly string[] };
 
 /** A step whose ids designate several elements (`V03E`), so it binds none of them. */
 export interface DivergentStep {
@@ -93,13 +115,13 @@ const add = <K, V>(map: Map<K, V[]>, key: K, value: V): void => {
 };
 
 /**
- * What `step`'s ids designate among `exported` (the compiler's ids): the elements, by their id in
- * the model (`local`), and the ids that may mean several, which designate none.
+ * What `step`'s ids designate among `exported` (the compiler's ids and aliases): the elements, by
+ * their id in the model (`local`), and the ids that may mean several, which designate none.
  */
 function resolveIds(
     step: LibraryStep,
     modelName: string,
-    exported: readonly string[],
+    exported: readonly ExportedIds[],
     local: (id: string) => string
 ): { elements: string[]; unclear: AmbiguousId[] } {
     const designated = new Set<string>();
@@ -121,11 +143,15 @@ function resolveIds(
  */
 export function bindSteps(
     modelName: string,
-    localIds: readonly string[],
+    elements: readonly ModelElementIds[],
     steps: readonly LibraryStep[]
 ): Bindings {
-    const exported = localIds.map(id => `${modelName}:${id}`);
-    const local = (id: string): string => localIds[exported.indexOf(id)];
+    const qualify = (id: string): string => `${modelName}:${id}`;
+    const exported: ExportedIds[] = elements.map(element => typeof element === 'string'
+        ? qualify(element)
+        : [qualify(element.id), ...(element.aliases ?? []).map(qualify)]);
+    const localIds = new Map(elements.map(element => typeof element === 'string' ? element : element.id).map(id => [qualify(id), id]));
+    const local = (id: string): string => localIds.get(id)!;
     const bound = new Map<string, LibraryStep[]>();
     const divergent = new Map<string, DivergentStep[]>();
     const ambiguous = new Map<string, AmbiguousId[]>();
