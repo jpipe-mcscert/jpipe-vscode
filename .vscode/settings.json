@@ -13,9 +13,19 @@
     // .github/dependabot.yml because moving one is a project rather than a bump
     // (docs/adr/vsc-0014-typescript-strictness-ratchet.md). The editor was the last thing
     // running ahead of it.
-    "typescript.tsdk": "node_modules/typescript/lib",
-    // `typescript.tsdk` only names the path; VS Code still uses its own copy until someone picks
+    //
+    // Both settings below were `typescript.tsdk` and `typescript.enablePromptUseWorkspaceTsdk`,
+    // deprecated in favour of the `js/ts.*` names; an editor too old to know the new names
+    // ignores them and checks with its bundled compiler again.
+    "js/ts.tsdk.path": "node_modules/typescript/lib",
+    // `js/ts.tsdk.path` only names the path; VS Code still uses its own copy until someone picks
     // "Use Workspace Version" once. This makes it offer, so a fresh clone does not silently keep
     // checking against a different compiler.
-    "typescript.enablePromptUseWorkspaceTsdk": true
+    "js/ts.tsdk.promptToUseWorkspaceVersion": true,
+    // The test fixtures include models that are wrong on purpose; without this, every contributor
+    // with the extension installed sees their errors. node_modules needs no entry: the language
+    // server never descends into it.
+    "jpipe.excludedPaths": [
+        "packages/language/test"
+    ]
 }
