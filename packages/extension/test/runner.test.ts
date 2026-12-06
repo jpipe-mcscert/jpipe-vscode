@@ -4,7 +4,8 @@ import {
     bindSteps, bindingOf, candidates, designates, stepLabel, stepNote, stepProblem, stepsUnder, type ElementBinding, type LibraryStep
 } from '../src/extension/runner/step-binding.js';
 import {
-    DEFAULT_RUNNER, cannotRun, dataflowFlag, jobsArguments, readJobs, relaunchWithout, resolveRunner, runnerArguments, runsJobs, streamsEvents
+    DEFAULT_RUNNER, cannotRun, dataflowFlag, jobsArguments, readJobs, readPythonPath, relaunchWithout, resolveRunner, runnerArguments, runsJobs,
+    settingDirectory, streamsEvents
 } from '../src/extension/runner/runner-invocation.js';
 import manifest from '../package.json' with { type: 'json' };
 
@@ -239,6 +240,38 @@ describe('launching the runner', () => {
     test('one --library per library, then the compiled justification', () => {
         expect(runnerArguments(['/w/a.py', '/w/b.py'], '/tmp/release.json'))
             .toEqual(['-l', '/w/a.py', '-l', '/w/b.py', '/tmp/release.json']);
+    });
+
+    // The runner makes nothing importable by itself: a library importing a module of the project needs its folder.
+    test('one --python-path per folder the libraries import from, before the justification', () => {
+        expect(runnerArguments(['/w/steps/a.py'], '/tmp/release.json', ['/w/justifications', '/w/src']))
+            .toEqual(['-l', '/w/steps/a.py', '-p', '/w/justifications', '-p', '/w/src', '/tmp/release.json']);
+    });
+
+    test('a folder a setting names is relative to the workspace folder, or absolute, with ~ expanded', () => {
+        const root = path.resolve('/w/project');
+        expect(settingDirectory('justifications', root, '/home/me')).toBe(path.join(root, 'justifications'));
+        expect(settingDirectory(' justifications/ ', root, '/home/me')).toBe(path.join(root, 'justifications'));
+        expect(settingDirectory('.', root, '/home/me')).toBe(root);
+        expect(settingDirectory('../shared', root, '/home/me')).toBe(path.resolve('/w/shared'));
+        expect(settingDirectory(path.resolve('/opt/steps'), root, '/home/me')).toBe(path.resolve('/opt/steps'));
+        expect(settingDirectory('~/steps', root, '/home/me')).toBe(path.join('/home/me', 'steps'));
+    });
+
+    test('an empty working directory is the workspace folder', () => {
+        expect(settingDirectory('', '/w/project', '/home/me')).toBe('/w/project');
+        expect(settingDirectory('   ', '/w/project', '/home/me')).toBe('/w/project');
+    });
+
+    test('the python path is read in order, each folder once, empty entries left out', () => {
+        expect(readPythonPath(['justifications', ' src ', '', 'justifications'])).toEqual({ entries: ['justifications', 'src'], invalid: false });
+        expect(readPythonPath(undefined)).toEqual({ entries: [], invalid: false });
+        expect(readPythonPath([])).toEqual({ entries: [], invalid: false });
+    });
+
+    test('a python path that is not a list of texts is said, and what can be read is kept', () => {
+        expect(readPythonPath('justifications')).toEqual({ entries: [], invalid: true });
+        expect(readPythonPath(['src', 3])).toEqual({ entries: ['src'], invalid: true });
     });
 
     test('jpipe-runner 4.0 draws the dataflow with --dataflow', () => {

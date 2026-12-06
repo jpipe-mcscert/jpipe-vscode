@@ -1,4 +1,5 @@
 import * as vscode from 'vscode';
+import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import type { JpipeLogger } from '../logger.js';
@@ -12,8 +13,8 @@ import type { ModelsView } from '../models-view/models-view.js';
 import type { LibrariesView } from './libraries-view.js';
 import { MODELS_VIEW_ID, sameFile } from '../models-view/models-view.js';
 import {
-    JOBS_SETTING, RUNNER_COMMAND_SETTING, RUN_TASK_TYPE, cannotRun, dataflowFlag, jobsArguments, readJobs, relaunchWithout, resolveRunner,
-    runnerArguments, runsJobs, streamsEvents, type DataflowFlag
+    JOBS_SETTING, PYTHON_PATH_SETTING, RUNNER_COMMAND_SETTING, RUN_TASK_TYPE, WORKING_DIRECTORY_SETTING, cannotRun, dataflowFlag, jobsArguments,
+    readJobs, readPythonPath, relaunchWithout, resolveRunner, runnerArguments, runsJobs, settingDirectory, streamsEvents, type DataflowFlag
 } from './runner-invocation.js';
 import type { RunnerEnvironment } from './environment.js';
 import { fixLabel, moduleInvocation, runnablePython, statusMessage, type Command } from './python-environment.js';
@@ -120,8 +121,10 @@ interface RunFiles {
  * The task's terminal is where the steps print; it stays in the background unless the run ended
  * without a report, which is when what the runner printed is all there is to read.
  *
- * The run's working directory is the workspace folder, because the paths a step observes are
- * relative to where the runner runs, and a project's artifacts are laid out from its root.
+ * The run's working directory is the workspace folder, where a project's artifacts are laid out
+ * from, unless the working directory setting names another; and the libraries import the
+ * project's own modules from the folders the python path setting lists, the runner making nothing
+ * importable by itself (`runPlace`, jpipe-vscode ADR-VSC-0037).
  *
  * A `check` is the same with `--dry-run`: the runner validates the checked libraries against the
  * model and calls no step.
@@ -165,13 +168,62 @@ export async function runModel(deps: RunDeps, target?: Model, check = false): Pr
         });
         return;
     }
+    const place = await runPlace(deps, document);
+    if ('problem' in place) {
+        deps.session.endWith(token, 'blocked', {
+            text: `${name} was not ${check ? 'checked' : 'run'}: ${place.problem}`,
+            action: { label: 'Open Settings', id: 'openSettings' }
+        });
+        return;
+    }
     const files = await compile(deps, token, document, name);
     if (!files) return;
     try {
-        await launchUntilDone(deps, token, { document, name, check, libraries: libraries.map(library => library.uri.fsPath), steps }, files);
+        await launchUntilDone(deps, token, { document, name, check, libraries: libraries.map(library => library.uri.fsPath), steps, ...place }, files);
     } finally {
         await discard(files.folder);
     }
+}
+
+/** Where a run runs, and where its libraries import the project's own modules from. */
+interface RunPlace {
+    /** The runner's working directory: what a step's relative path, and the report's, start from. */
+    cwd: string;
+    /** The folders passed as `-p`, absolute. */
+    pythonPath: string[];
+}
+
+/**
+ * Where a model's runs run, as the working directory and python path settings say, or why they
+ * cannot: a folder one of them names is not there. Both are written relative to the workspace
+ * folder (`settingDirectory`), and checked here rather than left to the runner, which stops with
+ * a line in a terminal and no report.
+ */
+async function runPlace(deps: RunDeps, document: vscode.TextDocument): Promise<RunPlace | { problem: string }> {
+    const folder = vscode.workspace.getWorkspaceFolder(document.uri);
+    const base = folder?.uri.fsPath ?? path.dirname(document.uri.fsPath);
+    const settings = vscode.workspace.getConfiguration('jpipe', folder?.uri);
+    const isDirectory = async (directory: string): Promise<boolean> =>
+        fs.stat(directory).then(stats => stats.isDirectory(), () => false);
+
+    const written = settings.get<unknown>(WORKING_DIRECTORY_SETTING, '');
+    const cwd = settingDirectory(typeof written === 'string' ? written : '', base, os.homedir());
+    if (!await isDirectory(cwd)) {
+        return { problem: `the working directory set for runs, ${JSON.stringify(written)}, is not a folder (${cwd}).` };
+    }
+    const setting = settings.get<unknown>(PYTHON_PATH_SETTING, []);
+    const { entries, invalid } = readPythonPath(setting);
+    if (invalid) deps.logger.warn(`The python path setting, ${JSON.stringify(setting)}, is not a list of folders: what is not one is left out`);
+    const pythonPath: string[] = [];
+    for (const entry of entries) {
+        const directory = settingDirectory(entry, base, os.homedir());
+        // Sequential by nature, hence the await in a loop: the first entry that is not a folder is the one said.
+        if (!await isDirectory(directory)) { // NOSONAR
+            return { problem: `the python path set for runs lists ${JSON.stringify(entry)}, which is not a folder (${directory}).` };
+        }
+        pythonPath.push(directory);
+    }
+    return { cwd, pythonPath };
 }
 
 /**
@@ -200,6 +252,9 @@ interface Run {
     /** The libraries it loads, and their steps as they were when it started. */
     libraries: string[];
     steps: LibraryStep[];
+    /** Where it runs, and what its libraries may import besides (`runPlace`). */
+    cwd: string;
+    pythonPath: string[];
 }
 
 /** What a launch asks the runner for besides its report. */
@@ -233,11 +288,11 @@ interface Asked {
 async function launch(
     deps: RunDeps, token: number, run: Run, files: RunFiles, asked: Asked, attempt: number
 ): Promise<Asked | undefined> {
-    const { document, name, check } = run;
+    const { document, name, check, cwd } = run;
     const { draw } = asked;
     const folder = vscode.workspace.getWorkspaceFolder(document.uri);
-    const cwd = folder?.uri.fsPath ?? path.dirname(document.uri.fsPath);
-    // What the rows of Results open, as soon as there are rows: from the run's events, or its report.
+    // What the rows of Results open, as soon as there are rows: from the run's events, or its
+    // report, whose paths are relative to where the runner ran.
     deps.session.update(token, { cwd, steps: run.steps });
     const eventsFor = (release: string | undefined): string | undefined =>
         asked.stream && !check && streamsEvents(release) ? files.events(attempt).fsPath : undefined;
@@ -245,7 +300,7 @@ async function launch(
     const argsFor = (release: string | undefined): string[] => [
         ...(jobsFor(release) ? jobsOption(deps, folder) : []),
         ...withReport(
-            runnerArguments(run.libraries, files.compiled.fsPath), files.report.fsPath, check,
+            runnerArguments(run.libraries, files.compiled.fsPath, run.pythonPath), files.report.fsPath, check,
             draw ? { path: files.dataflow.fsPath, flag: flagFor(deps, release) } : undefined,
             eventsFor(release))
     ];

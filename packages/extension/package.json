@@ -1024,6 +1024,23 @@
                         "default": [],
                         "scope": "resource",
                         "markdownDescription": "The step libraries used when you run a model. You normally do not edit this list by hand: tick and untick libraries in the **Libraries** view of the jPipe activity, and the list follows.\n\nEach entry is a Python file, given relative to the workspace folder. Wildcards are not supported."
+                    },
+                    "jpipe.runner.pythonPath": {
+                        "order": 6,
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        },
+                        "default": [],
+                        "scope": "resource",
+                        "markdownDescription": "The folders your step libraries import their own Python modules from. jpipe-runner lets a library import what is installed in the Python environment and nothing else: not even a module in the same folder. If a run stops with `I02E` and `No module named …` for a module of your project, add the folder that holds that module here.\n\nEach entry is a folder, given relative to the workspace folder (`.` is the workspace folder itself), or a full path. For a library that does `from steps.lib import …`, with `steps` in `justifications/`, add `justifications`. It is what `-p` does on jpipe-runner's command line."
+                    },
+                    "jpipe.runner.workingDirectory": {
+                        "order": 7,
+                        "type": "string",
+                        "default": "",
+                        "scope": "resource",
+                        "markdownDescription": "The folder runs start in. Leave it empty for the workspace folder.\n\nSet it when your step libraries open files by a path relative to another folder, for example a project whose `Makefile` runs jpipe-runner from `justifications/`: write `justifications`. The folder is given relative to the workspace folder, or as a full path. Files a step declares with `observes` are not affected: they are relative to the library that declares them."
                     }
                 }
             },

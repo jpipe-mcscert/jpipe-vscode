@@ -21,7 +21,8 @@ const NOTICE_COMMANDS: Readonly<Record<Exclude<NoticeAction, 'showOutput'>, stri
     showLibraries: `${LIBRARIES_VIEW_ID}.focus`,
     fixEnvironment: 'jpipe.runner.fixEnvironment',
     showProblems: 'workbench.actions.view.problems',
-    checkInstallation: 'jpipe.checkInstallation'
+    checkInstallation: 'jpipe.checkInstallation',
+    openSettings: 'jpipe.openSettings'
 };
 
 /**

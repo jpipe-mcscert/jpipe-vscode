@@ -5,6 +5,7 @@
  * packages its steps import; `python-environment.ts` decides which that is. What is here is the
  * other mode, a program the user names, and what is common to both.
  */
+import * as path from 'node:path';
 import { expandTilde } from '../compiler/compiler-invocation.js';
 import { runnerHas } from '../requirements.js';
 
@@ -35,6 +36,11 @@ export const LOCAL_BRANCH_SETTING = 'runner.localBranch';
 export const OFFER_SETUP_SETTING = 'runner.offerSetup';
 /** How many steps a run may run at a time: `auto`, or a number. */
 export const JOBS_SETTING = 'runner.jobs';
+
+/** The folder runs start in, when it is not the workspace folder. */
+export const WORKING_DIRECTORY_SETTING = 'runner.workingDirectory';
+/** The folders step libraries import the project's own modules from. */
+export const PYTHON_PATH_SETTING = 'runner.pythonPath';
 
 export const DEFAULT_RUNNER = 'jpipe-runner';
 
@@ -150,9 +156,38 @@ export function relaunchWithout(exitCode: number | undefined, asked: AskedOption
     return undefined;
 }
 
-/** `-l` once per library, then the compiled justification, as `jpipe-runner --help` documents. */
-export function runnerArguments(libraries: readonly string[], justification: string): string[] {
-    return [...libraries.flatMap(library => ['-l', library]), justification];
+/**
+ * The folder a runner setting names: `written` relative to `base`, the workspace folder, or
+ * absolute, with `~` expanded; `base` itself when the setting is empty.
+ *
+ * Relative to the workspace folder whatever the working directory is, as the libraries setting
+ * is, so that an entry means the same folder before and after the working directory is set.
+ */
+export function settingDirectory(written: string, base: string, home: string): string {
+    const text = written.trim();
+    return text ? path.resolve(base, expandTilde(text, home)) : base;
+}
+
+/**
+ * The python path setting, read: its entries that name something, in order, each once. `invalid`
+ * when it is not a list of texts; what cannot be read is left out.
+ */
+export function readPythonPath(value: unknown): { entries: string[]; invalid: boolean } {
+    if (value === undefined || value === null) return { entries: [], invalid: false };
+    if (!Array.isArray(value)) return { entries: [], invalid: true };
+    const texts = value.filter((entry): entry is string => typeof entry === 'string');
+    const entries = [...new Set(texts.map(entry => entry.trim()).filter(entry => entry !== ''))];
+    return { entries, invalid: texts.length !== value.length };
+}
+
+/**
+ * `-l` once per library, `-p` once per python path directory, then the compiled justification, as
+ * `jpipe-runner --help` documents. The runner makes nothing else importable, not the working
+ * directory and not a library's own folder (its `docs/cli.md`): a library that imports a module
+ * of the project needs that module's folder here.
+ */
+export function runnerArguments(libraries: readonly string[], justification: string, pythonPath: readonly string[] = []): string[] {
+    return [...libraries.flatMap(library => ['-l', library]), ...pythonPath.flatMap(directory => ['-p', directory]), justification];
 }
 
 /** Why a model cannot be run, or `undefined` if it can. */
