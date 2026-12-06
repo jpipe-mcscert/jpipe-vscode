@@ -306,7 +306,9 @@ async function launch(
             draw ? { path: files.dataflow.fsPath, flag: flagFor(deps, release) } : undefined,
             eventsFor(release))
     ];
-    const invocation = await chooseInvocation(deps, token, { folder, cwd, askRelease: draw || !check }, argsFor);
+    // What the settings' relative paths start from, as `runPlace` has it.
+    const base = folder?.uri.fsPath ?? path.dirname(document.uri.fsPath);
+    const invocation = await chooseInvocation(deps, token, { folder, base, cwd, askRelease: draw || !check }, argsFor);
     if (!invocation) return undefined;
     // Said for as long as the run is on show, so that it is never taken for a run of a release.
     deps.session.update(token, { development: invocation.development ?? null });
@@ -620,10 +622,10 @@ async function readReport(file: vscode.Uri): Promise<ReturnType<typeof parseRepo
 async function chooseInvocation(
     deps: RunDeps,
     token: number,
-    where: { folder: vscode.WorkspaceFolder | undefined; cwd: string; askRelease: boolean },
+    where: { folder: vscode.WorkspaceFolder | undefined; base: string; cwd: string; askRelease: boolean },
     argsFor: (release: string | undefined) => string[]
 ): Promise<(Command & { env?: Record<string, string>; release: string | undefined; development?: string }) | undefined> {
-    const { folder, cwd, askRelease } = where;
+    const { folder, base, cwd, askRelease } = where;
     // The option that draws, and whether the run's events can be asked for, depend on the release
     // of the very runner that will run. So it is asked of that runner, now — the last environment
     // check may predate an upgrade — with the environment and the folder the run will have, so
@@ -633,8 +635,9 @@ async function chooseInvocation(
     const status = await deps.environment.forRun();
     if (status.kind === 'external') {
         const configured = vscode.workspace.getConfiguration('jpipe', folder?.uri).get<string>(RUNNER_COMMAND_SETTING, '') ?? '';
-        // A program written as a relative path is the workspace folder's, wherever the run starts.
-        const program = resolveRunner(configured, os.homedir(), folder?.uri.fsPath);
+        // A program written as a relative path is the workspace folder's, or the model's own folder's
+        // outside a workspace, wherever the run starts.
+        const program = resolveRunner(configured, os.homedir(), base);
         // The run inherits the editor's environment: it is the user's program, run as they set it.
         const release = await releaseOf(() => deps.environment.releaseOf({ program, args: ['--version'] }, { cwd }));
         return { program, args: argsFor(release), release };

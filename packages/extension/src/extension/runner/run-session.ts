@@ -47,7 +47,9 @@ export class RunSession implements vscode.Disposable {
                 paths: libraries.checkedLibraries().map(library => library.uri.fsPath)
             })),
             vscode.workspace.onDidChangeConfiguration(e => {
-                if ([WORKING_DIRECTORY_SETTING, PYTHON_PATH_SETTING].some(setting => e.affectsConfiguration(`jpipe.${setting}`))) {
+                // Set per folder: only the settings of the model on show are that run's.
+                const model = this.shown ? vscode.Uri.parse(this.shown.uri) : undefined;
+                if (model && [WORKING_DIRECTORY_SETTING, PYTHON_PATH_SETTING].some(setting => e.affectsConfiguration(`jpipe.${setting}`, model))) {
                     this.changed({ kind: 'place' });
                 }
             })

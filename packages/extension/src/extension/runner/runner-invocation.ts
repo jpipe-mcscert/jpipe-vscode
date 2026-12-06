@@ -46,8 +46,9 @@ export const DEFAULT_RUNNER = 'jpipe-runner';
 
 /**
  * The runner program in `command` mode: the one named, with `~` expanded, else `jpipe-runner` from
- * `PATH`. One written as a relative path (`.venv/bin/jpipe-runner`) is a file of the workspace
- * folder, `base`, wherever the run starts: the working directory setting does not move it.
+ * `PATH`. One written as a relative path (`.venv/bin/jpipe-runner`) is a file of `base`, the
+ * workspace folder, or the model's own outside a workspace, wherever the run starts: the working
+ * directory setting does not move it.
  */
 export function resolveRunner(configured: string, home: string, base?: string): string {
     const program = configured.trim() ? expandTilde(configured.trim(), home) : DEFAULT_RUNNER;

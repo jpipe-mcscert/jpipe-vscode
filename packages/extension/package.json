@@ -1040,7 +1040,7 @@
                         "type": "string",
                         "default": "",
                         "scope": "resource",
-                        "markdownDescription": "The folder runs start in. Leave it empty for the workspace folder.\n\nSet it when your step libraries open files by a path relative to another folder, for example a project whose `Makefile` runs jpipe-runner from `justifications/`: write `justifications`. The folder is given relative to the workspace folder, or as a full path. Files a step declares with `observes` are not affected: they are relative to the library that declares them."
+                        "markdownDescription": "The folder runs start in. Leave it empty for the workspace folder.\n\nSet it when your step libraries open files by a path relative to another folder, for example a project whose `Makefile` runs jpipe-runner from `justifications/`: write `justifications`. The folder is given relative to the workspace folder, or as a full path. Files a step declares with `observes` are not affected with jpipe-runner 4.1 or newer, where they are relative to the library that declares them; jpipe-runner 4.0 reads them from this folder too."
                     }
                 }
             },

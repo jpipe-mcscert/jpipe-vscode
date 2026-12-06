@@ -13,8 +13,8 @@ from the workspace folder: what New Library… and Scaffold Step Library write.
 jpipe-runner makes nothing else importable, by design: not the working directory, not a library's
 own folder (its `docs/cli.md`). A module of the project is found only through `-p DIR`. And the
 runner runs where it is started: a path a library opens itself, at import or in a step, starts
-there. Only what a step declares with `observes` is relative to the library (jpipe-runner
-ADR-0028).
+there. Only what a step declares with `observes` is relative to the library, from 4.1
+(jpipe-runner ADR-0028); 4.0 read that from where it ran too.
 
 A project whose libraries grew past one file meets both. Its libraries share a package
 (`from steps.lib import …`), and its `Makefile` runs the runner from the folder that holds the
@@ -41,10 +41,12 @@ with `I02E` and a fix that speaks of the environment, which is not at fault.
 - **The run's other uses of its folder follow the working directory**: the report's paths are
   relative to it, so it is what the rows of Results open from; the runner is asked its release
   there.
-- **A runner command written as a relative path stays the workspace folder's** (`resolveRunner`):
+- **A runner command written as a relative path stays the workspace folder's**, or the model's
+  own folder's outside a workspace (`resolveRunner`):
   in command mode, `.venv/bin/jpipe-runner` names the same program wherever the run starts.
 - **Setting either anew puts the run on show out of date** (ADR-VSC-0031), as a saved library
-  does: they decide whether a library imports at all.
+  does: they decide whether a library imports at all. The settings are per folder, so only those
+  of the model on show count.
 - **`-p` is asked of every runner**: it has been there since before 4.0.0, the oldest supported
   (ADR-VSC-0032).
 
