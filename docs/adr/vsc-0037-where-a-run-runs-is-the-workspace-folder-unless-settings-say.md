@@ -34,11 +34,17 @@ with `I02E` and a fix that speaks of the environment, which is not at fault.
   paths.
 - **Both are checked before the model is compiled** (`runPlace` in `runner/run-model.ts`). A
   folder that is not there stops the run in the Run panel, naming the setting and the entry, with
-  a button to the settings. The runner would stop with exit 4, a line in a terminal and no report.
+  a button to the runner's settings; so does a working directory that is not text. The runner
+  would stop with exit 4, a line in a terminal and no report. A folder the python path names
+  twice (`src`, `./src`) is passed once.
 - **The defaults are the launch as it was**: no `-p`, the workspace folder.
 - **The run's other uses of its folder follow the working directory**: the report's paths are
   relative to it, so it is what the rows of Results open from; the runner is asked its release
   there.
+- **A runner command written as a relative path stays the workspace folder's** (`resolveRunner`):
+  in command mode, `.venv/bin/jpipe-runner` names the same program wherever the run starts.
+- **Setting either anew puts the run on show out of date** (ADR-VSC-0031), as a saved library
+  does: they decide whether a library imports at all.
 - **`-p` is asked of every runner**: it has been there since before 4.0.0, the oldest supported
   (ADR-VSC-0032).
 

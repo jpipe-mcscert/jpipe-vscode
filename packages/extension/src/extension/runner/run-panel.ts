@@ -22,8 +22,11 @@ const NOTICE_COMMANDS: Readonly<Record<Exclude<NoticeAction, 'showOutput'>, stri
     fixEnvironment: 'jpipe.runner.fixEnvironment',
     showProblems: 'workbench.actions.view.problems',
     checkInstallation: 'jpipe.checkInstallation',
-    openSettings: 'jpipe.openSettings'
+    openSettings: 'workbench.action.openSettings'
 };
+
+/** The settings a notice's button opens: the runner's, where what stopped the run is set. */
+const RUNNER_SETTINGS_QUERY = 'jpipe.runner';
 
 /**
  * The run panel: the last run's dataflow, as jpipe-runner draws it, beside the editor
@@ -159,7 +162,8 @@ export class RunPanel implements vscode.Disposable {
         // run has started meanwhile, it is not the one to start again.
         const token = this.session.current;
         const check = this.session.run?.check ?? false;
-        const done = await vscode.commands.executeCommand<boolean | undefined>(NOTICE_COMMANDS[id]);
+        const args = id === 'openSettings' ? [RUNNER_SETTINGS_QUERY] : [];
+        const done = await vscode.commands.executeCommand<boolean | undefined>(NOTICE_COMMANDS[id], ...args);
         if (id === 'fixEnvironment' && done === true && this.session.isCurrent(token)) this.runEmitter.fire(check);
     }
 

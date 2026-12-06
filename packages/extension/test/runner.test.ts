@@ -4,7 +4,7 @@ import {
     bindSteps, bindingOf, candidates, designates, stepLabel, stepNote, stepProblem, stepsUnder, type ElementBinding, type LibraryStep
 } from '../src/extension/runner/step-binding.js';
 import {
-    DEFAULT_RUNNER, cannotRun, dataflowFlag, jobsArguments, readJobs, readPythonPath, relaunchWithout, resolveRunner, runnerArguments, runsJobs,
+    DEFAULT_RUNNER, cannotRun, dataflowFlag, jobsArguments, pythonPathDirectories, readJobs, readPythonPath, relaunchWithout, resolveRunner, runnerArguments, runsJobs,
     settingDirectory, streamsEvents
 } from '../src/extension/runner/runner-invocation.js';
 import manifest from '../package.json' with { type: 'json' };
@@ -255,7 +255,7 @@ describe('launching the runner', () => {
         expect(settingDirectory('.', root, '/home/me')).toBe(root);
         expect(settingDirectory('../shared', root, '/home/me')).toBe(path.resolve('/w/shared'));
         expect(settingDirectory(path.resolve('/opt/steps'), root, '/home/me')).toBe(path.resolve('/opt/steps'));
-        expect(settingDirectory('~/steps', root, '/home/me')).toBe(path.join('/home/me', 'steps'));
+        expect(settingDirectory('~/steps', root, '/home/me')).toBe(path.resolve('/home/me', 'steps'));
     });
 
     test('an empty working directory is the workspace folder', () => {
@@ -263,10 +263,27 @@ describe('launching the runner', () => {
         expect(settingDirectory('   ', '/w/project', '/home/me')).toBe('/w/project');
     });
 
-    test('the python path is read in order, each folder once, empty entries left out', () => {
-        expect(readPythonPath(['justifications', ' src ', '', 'justifications'])).toEqual({ entries: ['justifications', 'src'], invalid: false });
+    test('the python path is read in order, empty entries left out', () => {
+        expect(readPythonPath(['justifications', ' src ', ''])).toEqual({ entries: ['justifications', 'src'], invalid: false });
         expect(readPythonPath(undefined)).toEqual({ entries: [], invalid: false });
         expect(readPythonPath([])).toEqual({ entries: [], invalid: false });
+    });
+
+    test('a folder the python path names twice is passed once, under the entry that names it first', () => {
+        const root = path.resolve('/w/project');
+        expect(pythonPathDirectories(['src', 'lib', 'src/', './src'], root, '/home/me')).toEqual([
+            { entry: 'src', directory: path.join(root, 'src') },
+            { entry: 'lib', directory: path.join(root, 'lib') }
+        ]);
+    });
+
+    test('a runner command written as a relative path is the workspace folder\'s, wherever the run starts', () => {
+        const root = path.resolve('/w/project');
+        expect(resolveRunner('.venv/bin/jpipe-runner', '/home/me', root)).toBe(path.join(root, '.venv', 'bin', 'jpipe-runner'));
+        // A name is found on PATH, and a full path is itself.
+        expect(resolveRunner('jpipe-runner', '/home/me', root)).toBe('jpipe-runner');
+        expect(resolveRunner('', '/home/me', root)).toBe(DEFAULT_RUNNER);
+        expect(resolveRunner(path.resolve('/opt/tools/jpipe-runner'), '/home/me', root)).toBe(path.resolve('/opt/tools/jpipe-runner'));
     });
 
     test('a python path that is not a list of texts is said, and what can be read is kept', () => {

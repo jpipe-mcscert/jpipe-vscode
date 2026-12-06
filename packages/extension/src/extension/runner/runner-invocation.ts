@@ -44,9 +44,15 @@ export const PYTHON_PATH_SETTING = 'runner.pythonPath';
 
 export const DEFAULT_RUNNER = 'jpipe-runner';
 
-/** The runner program in `command` mode: the one named, with `~` expanded, else `jpipe-runner` from `PATH`. */
-export function resolveRunner(configured: string, home: string): string {
-    return configured.trim() ? expandTilde(configured.trim(), home) : DEFAULT_RUNNER;
+/**
+ * The runner program in `command` mode: the one named, with `~` expanded, else `jpipe-runner` from
+ * `PATH`. One written as a relative path (`.venv/bin/jpipe-runner`) is a file of the workspace
+ * folder, `base`, wherever the run starts: the working directory setting does not move it.
+ */
+export function resolveRunner(configured: string, home: string, base?: string): string {
+    const program = configured.trim() ? expandTilde(configured.trim(), home) : DEFAULT_RUNNER;
+    const isPath = program.includes('/') || program.includes(path.sep);
+    return base !== undefined && isPath ? path.resolve(base, program) : program;
 }
 
 /** The option that asks jpipe-runner to draw the run's dataflow. */
@@ -169,15 +175,26 @@ export function settingDirectory(written: string, base: string, home: string): s
 }
 
 /**
- * The python path setting, read: its entries that name something, in order, each once. `invalid`
- * when it is not a list of texts; what cannot be read is left out.
+ * The python path setting, read: its entries that name something, in order. `invalid` when it is
+ * not a list of texts; what cannot be read is left out. Two entries may name one folder (`src`,
+ * `./src`): `pythonPathDirectories` keeps it once.
  */
 export function readPythonPath(value: unknown): { entries: string[]; invalid: boolean } {
     if (value === undefined || value === null) return { entries: [], invalid: false };
     if (!Array.isArray(value)) return { entries: [], invalid: true };
     const texts = value.filter((entry): entry is string => typeof entry === 'string');
-    const entries = [...new Set(texts.map(entry => entry.trim()).filter(entry => entry !== ''))];
+    const entries = texts.map(entry => entry.trim()).filter(entry => entry !== '');
     return { entries, invalid: texts.length !== value.length };
+}
+
+/** The folders `entries` of the python path name (`settingDirectory`), in order, each once, with the entry that names it first. */
+export function pythonPathDirectories(entries: readonly string[], base: string, home: string): { entry: string; directory: string }[] {
+    const named = new Map<string, string>();
+    for (const entry of entries) {
+        const directory = settingDirectory(entry, base, home);
+        if (!named.has(directory)) named.set(directory, entry);
+    }
+    return [...named].map(([directory, entry]) => ({ entry, directory }));
 }
 
 /**

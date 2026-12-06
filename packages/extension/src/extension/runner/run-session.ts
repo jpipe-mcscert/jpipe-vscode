@@ -1,6 +1,7 @@
 import * as vscode from 'vscode';
 import type { Notice } from '../../shared/run-protocol.js';
 import type { RunReport } from './run-report.js';
+import { PYTHON_PATH_SETTING, WORKING_DIRECTORY_SETTING } from './runner-invocation.js';
 import { endedWithReport, endedWithout, outOfDateReason, startedRun, type Change, type ShownRun } from './run-state.js';
 
 /** What the session needs to know about the Libraries view: which libraries are checked, and when that changes. */
@@ -44,7 +45,12 @@ export class RunSession implements vscode.Disposable {
             libraries.onDidChange(() => this.changed({
                 kind: 'checked',
                 paths: libraries.checkedLibraries().map(library => library.uri.fsPath)
-            }))
+            })),
+            vscode.workspace.onDidChangeConfiguration(e => {
+                if ([WORKING_DIRECTORY_SETTING, PYTHON_PATH_SETTING].some(setting => e.affectsConfiguration(`jpipe.${setting}`))) {
+                    this.changed({ kind: 'place' });
+                }
+            })
         );
     }
 

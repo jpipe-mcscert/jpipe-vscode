@@ -14,7 +14,7 @@ import type { LibrariesView } from './libraries-view.js';
 import { MODELS_VIEW_ID, sameFile } from '../models-view/models-view.js';
 import {
     JOBS_SETTING, PYTHON_PATH_SETTING, RUNNER_COMMAND_SETTING, RUN_TASK_TYPE, WORKING_DIRECTORY_SETTING, cannotRun, dataflowFlag, jobsArguments,
-    readJobs, readPythonPath, relaunchWithout, resolveRunner, runnerArguments, runsJobs, settingDirectory, streamsEvents, type DataflowFlag
+    pythonPathDirectories, readJobs, readPythonPath, relaunchWithout, resolveRunner, runnerArguments, runsJobs, settingDirectory, streamsEvents, type DataflowFlag
 } from './runner-invocation.js';
 import type { RunnerEnvironment } from './environment.js';
 import { fixLabel, moduleInvocation, runnablePython, statusMessage, type Command } from './python-environment.js';
@@ -207,7 +207,10 @@ async function runPlace(deps: RunDeps, document: vscode.TextDocument): Promise<R
         fs.stat(directory).then(stats => stats.isDirectory(), () => false);
 
     const written = settings.get<unknown>(WORKING_DIRECTORY_SETTING, '');
-    const cwd = settingDirectory(typeof written === 'string' ? written : '', base, os.homedir());
+    if (typeof written !== 'string') {
+        return { problem: `the working directory set for runs, ${JSON.stringify(written)}, is not the name of a folder, written as text.` };
+    }
+    const cwd = settingDirectory(written, base, os.homedir());
     if (!await isDirectory(cwd)) {
         return { problem: `the working directory set for runs, ${JSON.stringify(written)}, is not a folder (${cwd}).` };
     }
@@ -215,8 +218,7 @@ async function runPlace(deps: RunDeps, document: vscode.TextDocument): Promise<R
     const { entries, invalid } = readPythonPath(setting);
     if (invalid) deps.logger.warn(`The python path setting, ${JSON.stringify(setting)}, is not a list of folders: what is not one is left out`);
     const pythonPath: string[] = [];
-    for (const entry of entries) {
-        const directory = settingDirectory(entry, base, os.homedir());
+    for (const { entry, directory } of pythonPathDirectories(entries, base, os.homedir())) {
         // Sequential by nature, hence the await in a loop: the first entry that is not a folder is the one said.
         if (!await isDirectory(directory)) { // NOSONAR
             return { problem: `the python path set for runs lists ${JSON.stringify(entry)}, which is not a folder (${directory}).` };
@@ -631,7 +633,8 @@ async function chooseInvocation(
     const status = await deps.environment.forRun();
     if (status.kind === 'external') {
         const configured = vscode.workspace.getConfiguration('jpipe', folder?.uri).get<string>(RUNNER_COMMAND_SETTING, '') ?? '';
-        const program = resolveRunner(configured, os.homedir());
+        // A program written as a relative path is the workspace folder's, wherever the run starts.
+        const program = resolveRunner(configured, os.homedir(), folder?.uri.fsPath);
         // The run inherits the editor's environment: it is the user's program, run as they set it.
         const release = await releaseOf(() => deps.environment.releaseOf({ program, args: ['--version'] }, { cwd }));
         return { program, args: argsFor(release), release };
