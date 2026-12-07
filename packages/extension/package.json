@@ -1115,7 +1115,7 @@
     "devDependencies": {
         "@types/vscode": "~1.91.0",
         "ajv": "~8.20.0",
-        "concurrently": "~10.0.7",
+        "concurrently": "~10.1.0",
         "esbuild": "~0.28.2",
         "happy-dom": "~21.0.4"
     },
