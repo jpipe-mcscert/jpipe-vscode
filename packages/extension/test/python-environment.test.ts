@@ -654,6 +654,6 @@ describe('the commands', () => {
 
     test('a run starts the runner as a module of the workspace\'s Python', () => {
         expect(moduleInvocation('/w/.venv/bin/python', ['-l', 'a.py', 'r.json']))
-            .toEqual({ program: '/w/.venv/bin/python', args: ['-m', 'jpipe_runner', '-l', 'a.py', 'r.json'] });
+            .toEqual({ program: '/w/.venv/bin/python', args: ['-P', '-m', 'jpipe_runner', '-l', 'a.py', 'r.json'] });
     });
 });
