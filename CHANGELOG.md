@@ -1,6 +1,6 @@
 ## Changelog
 
-### v2.3.0 (Unreleased)
+### v2.3.0 (2026-12-07)
 - Leader: Sébastien Mosser
   - Features:
     - **Run projects whose step libraries share their own Python modules.** A project whose libraries import a module of the project, such as a helper package they all use, or open files from the folder its `Makefile` runs in, ran on the command line but not in the editor: every library failed to import, with `I02E` and `No module named …`, and a hint about the Python environment, which was not at fault. Two new runner settings say what the command line says. The Python path lists the folders your libraries import their own modules from, as jpipe-runner's `-p` does, since jpipe-runner lets a library import nothing else than what is installed. The working directory is the folder runs start in, the workspace folder unless you name another. Both are written relative to the workspace folder. If one names a folder that does not exist, the Run panel says which, with a button to the settings, before anything runs. Projects that ran before are not affected
