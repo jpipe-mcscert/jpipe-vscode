@@ -34,13 +34,17 @@ with `I02E` and a fix that speaks of the environment, which is not at fault.
   paths.
 - **Both are checked before the model is compiled** (`runPlace` in `runner/run-model.ts`). A
   folder that is not there stops the run in the Run panel, naming the setting and the entry, with
-  a button to the runner's settings; so does a working directory that is not text. The runner
+  a button to the runner's settings; so does a working directory that is not text, or a python
+  path that is not a list of texts. The runner
   would stop with exit 4, a line in a terminal and no report. A folder the python path names
   twice (`src`, `./src`) is passed once.
 - **The defaults are the launch as it was**: no `-p`, the workspace folder.
 - **The run's other uses of its folder follow the working directory**: the report's paths are
   relative to it, so it is what the rows of Results open from; the runner is asked its release
   there.
+- **The workspace's interpreter is started with `-P`** (`moduleInvocation`): `python -m` would
+  put the working directory first on `sys.path`, where a module of the project could stand in for
+  the runner before it drops that entry itself. Python 3.11, the oldest that can run, has it.
 - **A runner command written as a relative path stays the workspace folder's**, or the model's
   own folder's outside a workspace (`resolveRunner`):
   in command mode, `.venv/bin/jpipe-runner` names the same program wherever the run starts.

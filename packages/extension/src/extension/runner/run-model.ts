@@ -216,7 +216,10 @@ async function runPlace(deps: RunDeps, document: vscode.TextDocument): Promise<R
     }
     const setting = settings.get<unknown>(PYTHON_PATH_SETTING, []);
     const { entries, invalid } = readPythonPath(setting);
-    if (invalid) deps.logger.warn(`The python path setting, ${JSON.stringify(setting)}, is not a list of folders: what is not one is left out`);
+    if (invalid) {
+        // A run without the folders the user meant would fail as if the setting were not there.
+        return { problem: `the python path set for runs, ${JSON.stringify(setting)}, is not a list of folders, each written as text.` };
+    }
     const pythonPath: string[] = [];
     for (const { entry, directory } of pythonPathDirectories(entries, base, os.homedir())) {
         // Sequential by nature, hence the await in a loop: the first entry that is not a folder is the one said.

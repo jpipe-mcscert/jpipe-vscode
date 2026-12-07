@@ -922,7 +922,14 @@ export function isRunnerImportProblem(message: string): boolean {
         && /could not be resolved|unable to import|cannot find|no module named|unknown import symbol/i.test(message);
 }
 
-/** How a run invokes the runner through the workspace's interpreter: `<python> -m jpipe_runner …`. */
+/**
+ * How a run invokes the runner through the workspace's interpreter: `<python> -P -m jpipe_runner …`.
+ *
+ * `-m` puts the working directory first on `sys.path`, where a folder or module of the project
+ * could stand in for the runner, or for what it imports before it drops that entry itself (its
+ * `__main__.py`). `-P` (Python 3.11, the oldest that can run, `MIN_PYTHON`) leaves it out, so the
+ * runner is the environment's wherever the run starts (jpipe-vscode ADR-VSC-0037).
+ */
 export function moduleInvocation(python: string, args: readonly string[]): Command {
-    return { program: python, args: ['-m', 'jpipe_runner', ...args] };
+    return { program: python, args: ['-P', '-m', 'jpipe_runner', ...args] };
 }

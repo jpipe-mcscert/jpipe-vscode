@@ -243,7 +243,7 @@ describe('launching the runner', () => {
     });
 
     // The runner makes nothing importable by itself: a library importing a module of the project needs its folder.
-    test('one --python-path per folder the libraries import from, before the justification', () => {
+    test('one -p per folder the libraries import from, before the justification', () => {
         expect(runnerArguments(['/w/steps/a.py'], '/tmp/release.json', ['/w/justifications', '/w/src']))
             .toEqual(['-l', '/w/steps/a.py', '-p', '/w/justifications', '-p', '/w/src', '/tmp/release.json']);
     });
