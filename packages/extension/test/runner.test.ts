@@ -288,6 +288,7 @@ describe('launching the runner', () => {
 
     test('a python path that is not a list of texts is said, and what can be read is kept', () => {
         expect(readPythonPath('justifications')).toEqual({ entries: [], invalid: true });
+        expect(readPythonPath(null)).toEqual({ entries: [], invalid: true });
         expect(readPythonPath(['src', 3])).toEqual({ entries: ['src'], invalid: true });
     });
 

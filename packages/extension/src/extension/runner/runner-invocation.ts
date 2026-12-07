@@ -181,7 +181,8 @@ export function settingDirectory(written: string, base: string, home: string): s
  * `./src`): `pythonPathDirectories` keeps it once.
  */
 export function readPythonPath(value: unknown): { entries: string[]; invalid: boolean } {
-    if (value === undefined || value === null) return { entries: [], invalid: false };
+    // Unset is `undefined`; a `null` written in settings.json is a value, and not a list.
+    if (value === undefined) return { entries: [], invalid: false };
     if (!Array.isArray(value)) return { entries: [], invalid: true };
     const texts = value.filter((entry): entry is string => typeof entry === 'string');
     const entries = texts.map(entry => entry.trim()).filter(entry => entry !== '');
