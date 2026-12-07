@@ -77,7 +77,7 @@ jpipe-vscode/                   ← monorepo root (npm workspaces)
             library-scan.ts     ← finds step libraries by reading Python, never importing it: ids and `observes` (tested)
             observed.ts         ← what an evidence's step observes, resolved and checked on disk, for the Outline (tested)
             step-binding.ts     ← the runner's id → element binding rules, for the Outline (tested)
-            runner-invocation.ts ← which runner program, which arguments, `--jobs` from the jobs setting (tested; ADR-VSC-0035)
+            runner-invocation.ts ← which runner program, which arguments, `--jobs` from the jobs setting, `-p` and the folder a run starts in from theirs (tested; ADR-VSC-0035, ADR-VSC-0037)
             runner-releases.ts  ← the releases PyPI lists, as the release picker shows them (tested; ADR-VSC-0036)
             release-picker.ts   ← Choose jpipe-runner Release…: fetch, pick, write the version setting, Set Up
             libraries-view.ts   ← the Libraries view; checkboxes = `jpipe.runner.libraries`

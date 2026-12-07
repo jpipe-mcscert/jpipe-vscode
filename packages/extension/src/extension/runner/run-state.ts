@@ -214,7 +214,9 @@ export type Change =
     /** A file was saved: `isModel` for a jPipe file, `display` how the workspace names it. */
     | { kind: 'saved'; path: string; display: string; isModel: boolean }
     /** The libraries checked in the Libraries view are now these. */
-    | { kind: 'checked'; paths: string[] };
+    | { kind: 'checked'; paths: string[] }
+    /** Where runs start, or the python path their libraries import from, was set anew. */
+    | { kind: 'place' };
 
 /**
  * Why `change` makes the run on show out of date, or `undefined` when it does not. A run under way
@@ -223,7 +225,8 @@ export type Change =
  *
  * Any jPipe file counts, not only the model's own: the model may load it, and telling which files
  * it loads would need the language server for a banner. A library counts when the run loaded it;
- * the libraries checked count when they are no longer the ones the run loaded.
+ * the libraries checked count when they are no longer the ones the run loaded. The working
+ * directory and the python path always count: they decide whether a library imports at all.
  */
 export function outOfDateReason(run: ShownRun, change: Change): string | undefined {
     if (run.phase !== 'done' && run.phase !== 'running') return undefined;
@@ -231,6 +234,7 @@ export function outOfDateReason(run: ShownRun, change: Change): string | undefin
         const loaded = run.libraries.some(library => library.path === change.path);
         return change.isModel || loaded ? `${change.display} changed since this ${kindOf(run.check)}.` : undefined;
     }
+    if (change.kind === 'place') return `The working directory or the python path set for runs changed since this ${kindOf(run.check)}.`;
     const before = new Set(run.libraries.map(library => library.path));
     const same = before.size === new Set(change.paths).size && change.paths.every(path => before.has(path));
     return same ? undefined : `The libraries checked are not the ones this ${kindOf(run.check)} loaded.`;

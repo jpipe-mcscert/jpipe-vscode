@@ -37,7 +37,7 @@ The groups are:
 | `jPipe › Compiler › Preview` | the diagram preview |
 | `jPipe › Compiler › Validation` | exclusions, extra unification methods |
 | `jPipe › Compiler › Logging` | the log level |
-| `jPipe › Runner › General` | how runs reach the runner: execution environment, release, runner command, steps at a time, step libraries |
+| `jPipe › Runner › General` | how runs reach the runner: execution environment, release, runner command, steps at a time, step libraries, their python path, the working directory |
 | `jPipe › Runner › Assistance` | what jPipe offers to do: setup suggestions, the editor's Python environment |
 | `jPipe › Runner › Development` | development mode: a local copy of the runner, and its branch, for work on the runner itself (ADR-VSC-0036) |
 

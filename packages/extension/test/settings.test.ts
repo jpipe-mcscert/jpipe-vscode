@@ -42,6 +42,9 @@ describe('the settings groups', () => {
         const at = (id: string) => TITLE.exec(groups.find(group => id in group.properties)!.title)![2];
         expect(['jpipe.runner.environment', 'jpipe.runner.version', 'jpipe.runner.command', 'jpipe.runner.jobs'].map(at))
             .toEqual(['General', 'General', 'General', 'General']);
+        // Where a run runs and what its libraries import: how a model is run, as the libraries it loads are.
+        expect(['jpipe.runner.libraries', 'jpipe.runner.pythonPath', 'jpipe.runner.workingDirectory'].map(at))
+            .toEqual(['General', 'General', 'General']);
         expect(['jpipe.runner.offerSetup', 'jpipe.runner.selectInEditor'].map(at)).toEqual(['Assistance', 'Assistance']);
         expect(['jpipe.runner.developmentMode', 'jpipe.runner.localSource', 'jpipe.runner.localBranch'].map(at))
             .toEqual(['Development', 'Development', 'Development']);

@@ -105,6 +105,11 @@ describe('going out of date', () => {
         expect(outOfDateReason(done(), { kind: 'checked', paths: ['/w/more.py'] })).toBeDefined();
     });
 
+    test('a working directory or a python path set anew counts: they decide whether a library imports', () => {
+        expect(outOfDateReason(done(), { kind: 'place' })).toBe('The working directory or the python path set for runs changed since this execution.');
+        expect(outOfDateReason(done({ check: true }), { kind: 'place' })).toBe('The working directory or the python path set for runs changed since this check.');
+    });
+
     test('a change made while the run is under way counts: it is not what the run read', () => {
         const running = startedRun('release', 'file:///w/release.jd', false, LIBRARIES);
         expect(outOfDateReason(running, saved('/w/release.jd', true))).toBe('release.jd changed since this execution.');
