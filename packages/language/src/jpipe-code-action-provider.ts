@@ -21,7 +21,7 @@ import {
 import { JPIPE_QUICK_FIXES, JPIPE_REFACTORINGS } from './code-actions/index.js';
 import type { JpipeActionContext, RefactoringDefinition, RegisteredQuickFix } from './code-actions/types.js';
 import { nodeForDiagnostic } from './jpipe-ast-context.js';
-import { issueCodeOf, type JpipeIssueCode, type JpipeIssueData } from './jpipe-diagnostic-codes.js';
+import { JpipeIssue, issueCodeOf, type JpipeIssueCode, type JpipeIssueData } from './jpipe-diagnostic-codes.js';
 import type { JpipeServerLogger } from './jpipe-logger.js';
 import type { JpipeServices } from './jpipe-module.js';
 import { messageOf } from './jpipe-errors.js';
@@ -157,8 +157,18 @@ function isSubject(node: AstNode): boolean {
         || isComposition(node) || isKeyValDecl(node);
 }
 
-/** The extent of the declaration a diagnostic concerns, found by walking out from its anchor. */
+/**
+ * The extent of the declaration a diagnostic concerns, found by walking out from its anchor.
+ *
+ * `no-empty-unit` is about the whole file, so it reaches the whole file: a file of comments is
+ * fixed from any of its lines. Named by its code, not inferred from an anchor outside every
+ * declaration, which a diagnostic about one line may have too.
+ */
 function subjectRange(document: LangiumDocument, diagnostic: Diagnostic): Range | undefined {
+    if (issueCodeOf(diagnostic) === JpipeIssue.NoEmptyUnit) {
+        const text = document.textDocument;
+        return { start: text.positionAt(0), end: text.positionAt(text.getText().length) };
+    }
     let node = nodeForDiagnostic(document, diagnostic);
     while (node && !isSubject(node)) node = node.$container;
     return node?.$cstNode?.range;

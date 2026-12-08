@@ -6,6 +6,8 @@
  * the order below is the order a user sees in the lightbulb menu; and one greppable list answers
  * "what can this thing do".
  */
+import { addConclusion } from './add-conclusion.js';
+import { addModel } from './add-model.js';
 import { addRequiredConfigKeys } from './add-required-config-keys.js';
 import { addSupportOverride } from './add-support-override.js';
 import { addMissingLoad } from './add-missing-load.js';
@@ -24,6 +26,8 @@ import { removeLoad } from './remove-load.js';
 import type { RefactoringDefinition, RegisteredQuickFix } from './types.js';
 
 export const JPIPE_QUICK_FIXES: readonly RegisteredQuickFix[] = [
+    addModel,
+    addConclusion,
     addSupportOverride,
     fixOverrideType,
     fixInheritedConclusion,

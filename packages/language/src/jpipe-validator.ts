@@ -1,6 +1,6 @@
 import * as path from 'node:path';
 import { AstUtils, GrammarUtils, type LangiumDocument, type ValidationAcceptor, type ValidationChecks } from 'langium';
-import { GlobExpansionError, isGlobPattern } from './jpipe-glob.js';
+import { GlobExpansionError, anchorGlob, isGlobPattern } from './jpipe-glob.js';
 import {
     type JpipeAstType,
     type Unit,
@@ -37,7 +37,7 @@ import {
     requiredConfigKeys
 } from './jpipe-operators.js';
 import {
-    fsPathOf, getLocalElements, buildsOnCycle, implementsCycle, isDiscardedConclusion, qualifiedIdText, writtenNamespace,
+    folderOf, fsPathOf, getLocalElements, buildsOnCycle, implementsCycle, isDiscardedConclusion, qualifiedIdText, writtenNamespace,
     type ModelElement
 } from './jpipe-utils.js';
 import { bindHook, listedIn, type ModelContents } from './jpipe-model-contents.js';
@@ -88,6 +88,14 @@ export class JpipeValidator {
      */
     checkLoadResolves(load: Load, accept: ValidationAcceptor): void {
         const document = AstUtils.getDocument(load);
+
+        // A file not saved yet has no folder, so a relative path names nothing until it is saved.
+        if (folderOf(document.uri) === undefined && !isAbsoluteLoad(load.path)) {
+            report(accept, JpipeIssue.LoadUnresolved,
+                   `Cannot resolve load path '${load.path}' before this file is saved: a load is read from the file's folder.`,
+                   { node: load, property: 'path' }, { path: load.path });
+            return;
+        }
 
         if (!isGlobPattern(load.path)) {
             const resolved = this.importService.resolveExistingImportPath(load.path, document);
@@ -412,8 +420,9 @@ export class JpipeValidator {
      * of its own does not count in a model that `implements` one: the compiler has discarded it,
      * and so have the contents.
      *
-     * The grammar requires a non-empty body, so `justification J { }` is a parse error rather than
-     * this; what reaches here is a model with contents that simply do not include a conclusion.
+     * The grammar requires a non-empty body, so `justification J { }` is a parse error, and it is
+     * reported here too, since error recovery keeps the model without contents. Both are true of
+     * it, and this one carries the fix: filling the body with a minimal argument.
      *
      * A model built on a composition — `justification K is assemble(J, T) { … }`, or one
      * implementing a composed template — is read as the compiler built it: `assemble` synthesises
@@ -758,4 +767,16 @@ function placeOf(declaration: ModelDeclaration, lead: string): string {
         && GrammarUtils.findNodeForProperty(declaration.model.$cstNode, 'id');
     if (!name) return '';
     return `${lead}${path.basename(fsPathOf(declaration.document.uri))}:${name.range.start.line + 1}`;
+}
+
+/**
+ * Whether a `load` path names a place without the file's folder: an absolute path, or a pattern
+ * anchored at one. A malformed pattern counts as absolute here, so that its own error is reported.
+ */
+function isAbsoluteLoad(loadPath: string): boolean {
+    try {
+        return path.isAbsolute(isGlobPattern(loadPath) ? anchorGlob(loadPath).prefix : loadPath);
+    } catch {
+        return true;
+    }
 }

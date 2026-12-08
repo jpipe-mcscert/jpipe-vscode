@@ -11,7 +11,7 @@ import {
 import type { JpipeServices } from './jpipe-module.js';
 import type { JpipeImportService } from './jpipe-import.js';
 import { GlobExpansionError, isGlobPattern } from './jpipe-glob.js';
-import { fsPathOf } from './jpipe-utils.js';
+import { folderOf } from './jpipe-utils.js';
 
 /** Beyond this, a hover becomes a wall of text rather than an answer. */
 const MAX_LISTED_MATCHES = 50;
@@ -85,8 +85,11 @@ export class JpipeHoverProvider extends AstNodeHoverProvider {
     }
 
     private renderLoadHover(load: Load, document: LangiumDocument): string | undefined {
-        const baseDir = path.dirname(fsPathOf(document.uri));
-        const relativeLabel = (target: string) => path.relative(baseDir, target).split(path.sep).join('/');
+        // An unsaved document has no folder: its relative loads are reported as waiting for a
+        // save, and an absolute one is labelled in full.
+        const baseDir = folderOf(document.uri);
+        if (baseDir === undefined && this.importService.resolveFsPath(load.path, document) === undefined) return undefined;
+        const relativeLabel = (target: string) => (baseDir === undefined ? target : path.relative(baseDir, target)).split(path.sep).join('/');
         const link = (target: string) => `[${relativeLabel(target)}](${URI.file(target).toString()})`;
 
         if (!isGlobPattern(load.path)) {

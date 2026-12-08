@@ -144,7 +144,7 @@ function insideOpeningBrace(
 ): BodyInsertion | undefined {
     const modelNode = model.$cstNode;
     if (!modelNode) return undefined;
-    const open = document.textDocument.getText().indexOf('{', modelNode.offset);
+    const open = openingBrace(document.textDocument.getText(), modelNode.offset);
     if (open < 0) return undefined;
     const position = document.textDocument.positionAt(open + 1);
     return { position, indent: `${indentationOf(document, position.line)}    ` };
@@ -219,7 +219,7 @@ export function insertDeclarationsEdit(
     const modelNode = model.$cstNode;
     if (!modelNode) return undefined;
     const text = document.textDocument.getText();
-    const open = text.indexOf('{', modelNode.offset);
+    const open = openingBrace(text, modelNode.offset);
     const close = text.lastIndexOf('}', modelNode.end);
     if (open < 0 || close < open) return undefined;
 
@@ -238,6 +238,164 @@ export function insertDeclarationsEdit(
         },
         newText: `${body}${kept}\n${outer}`
     };
+}
+
+// ── empty bodies ─────────────────────────────────────────────────────────────────────────────
+
+/** A model whose body holds nothing yet, with the offsets of its two braces. */
+export interface EmptyBody {
+    readonly model: Justification | Template;
+    readonly open: number;
+    readonly close: number;
+}
+
+/** What may be typed in an empty body before it holds anything: a keyword or an id, partly. */
+const TYPED = /[\w@-]/;
+
+/**
+ * The offset of the `}` closing a body that holds nothing but blanks, comments and, if `cursor`
+ * is given, the one word being typed there; `undefined` for a body with anything else in it, or
+ * one not closed yet.
+ */
+function blankBodyEnd(text: string, open: number, cursor?: number): number | undefined {
+    let at = open + 1;
+    while (at < text.length) {
+        const comment = afterComment(text, at);
+        if (comment < 0 || (comment > at && holdsCursor(text, at, comment, cursor))) return undefined;
+        if (comment > at) {
+            at = comment;
+        } else if (text[at] === '}') {
+            return at;
+        } else if (/\s/.test(text[at])) {
+            at++;
+        } else {
+            const word = afterTypedWord(text, at, cursor);
+            if (word < 0) return undefined;
+            at = word;
+        }
+    }
+    return undefined;
+}
+
+/**
+ * The offset of the `{` opening the body of the model declared from `from`, before `before`, or
+ * `-1`: the first brace that is not in a comment, since comments may sit between a header's words.
+ */
+export function openingBrace(text: string, from: number, before = text.length): number {
+    let at = from;
+    while (at < before) {
+        const comment = afterComment(text, at);
+        if (comment < 0) return -1;
+        if (comment > at) {
+            at = comment;
+        } else if (text[at] === '{') {
+            return at;
+        } else {
+            at++;
+        }
+    }
+    return -1;
+}
+
+/**
+ * Whether the cursor is in the comment from `start` to `end`, where whatever is inserted would be
+ * part of the comment: a line comment holds the end of its line, a block comment ends before its
+ * closing delimiter.
+ */
+function holdsCursor(text: string, start: number, end: number, cursor: number | undefined): boolean {
+    if (cursor === undefined || cursor <= start) return false;
+    return text.startsWith('//', start) ? cursor <= end : cursor < end;
+}
+
+/** Where a comment starting at `at` ends: `at` itself when none starts there, `-1` when it never ends. */
+function afterComment(text: string, at: number): number {
+    if (text.startsWith('//', at)) return text.indexOf('\n', at);
+    if (!text.startsWith('/*', at)) return at;
+    const end = text.indexOf('*/', at + 2);
+    return end < 0 ? -1 : end + 2;
+}
+
+/** Where the word starting at `at` ends, if it is the one being typed at `cursor`; `-1` otherwise. */
+function afterTypedWord(text: string, at: number, cursor: number | undefined): number {
+    if (cursor === undefined || !TYPED.test(text[at])) return -1;
+    let end = at;
+    while (end < text.length && TYPED.test(text[end])) end++;
+    return cursor >= at && cursor <= end ? end : -1;
+}
+
+/**
+ * The model whose empty body `offset` is in, if any.
+ *
+ * Read from the text, because the AST cannot say: the grammar requires a body to hold something,
+ * so `{ }` does not parse, and what error recovery leaves of a body while its first word is being
+ * typed is not something to rely on. The model itself is still found, since its header parsed.
+ * A model built by an operator is never one: its braces hold a config block.
+ */
+export function emptyBodyAt(document: LangiumDocument<Unit>, offset: number): EmptyBody | undefined {
+    const text = document.textDocument.getText();
+    const unit = document.parseResult.value;
+    // Where each declaration starts: a model's brace comes before the next one does, or the model
+    // has none yet, and the next model's must not be taken for it.
+    const starts = [...unit.body, ...unit.imports]
+        .flatMap(node => node.$cstNode ? [node.$cstNode.offset] : [])
+        .sort((a, b) => a - b);
+    for (const model of unit.body) {
+        const node = model.$cstNode;
+        if (!node || model.composition || offset <= node.offset) continue;
+        const next = starts.find(start => start > node.offset) ?? text.length;
+        const open = openingBrace(text, node.offset, next);
+        if (open < 0 || open >= next || offset <= open) continue;
+        const close = blankBodyEnd(text, open, offset);
+        if (close !== undefined && offset <= close) return { model, open, close };
+    }
+    return undefined;
+}
+
+/**
+ * The completion edit writing `lines` into an empty body, from the cursor.
+ *
+ * A completion's edit has to stay on the cursor's line, as VS Code requires, so it replaces only
+ * the word being typed and carries the line breaks in its text: one after `{` when the cursor is
+ * on the brace's line, and one before `}` when the brace is on the cursor's. The lines take the
+ * indentation the cursor's line already has, or one level inside the model's otherwise. Apply it
+ * as it is (`InsertTextMode.asIs`): the indentation is already written.
+ */
+export function emptyBodyEdit(
+    document: LangiumDocument<Unit>,
+    body: EmptyBody,
+    position: Position,
+    lines: readonly string[]
+): TextEdit {
+    const text = document.textDocument.getText();
+    const at = document.textDocument;
+    const offset = at.offsetAt(position);
+
+    let start = offset;
+    while (start > body.open + 1 && TYPED.test(text[start - 1])) start--;
+    let end = offset;
+    while (end < body.close && TYPED.test(text[end])) end++;
+
+    const line = position.line;
+    const openLine = at.positionAt(body.open).line;
+    const outer = indentationOf(document, openLine);
+    const before = text.slice(at.offsetAt(Position.create(line, 0)), start);
+    const ownLine = line !== openLine && /^[ \t]*$/.test(before);
+    const inner = ownLine && before.length > 0 ? before : `${outer}    `;
+    // On the brace's line, the blanks between the brace and the cursor go too, or they would be
+    // left trailing after `{`. VS Code skips leading blanks when it filters, so the list is the same.
+    if (!ownLine && /^[ \t]*$/.test(text.slice(body.open + 1, start))) start = body.open + 1;
+
+    // The first line goes where the cursor is: after the indentation already typed, or on a line
+    // of its own, opened after `{`, or indented here.
+    let lead = `\n${inner}`;
+    if (ownLine) lead = before.length > 0 ? '' : inner;
+    const separator = `\n${inner}`;
+    let newText = lead + lines.join(separator);
+    if (at.positionAt(body.close).line === line && /^[ \t]*$/.test(text.slice(end, body.close))) {
+        end = body.close;
+        newText += `\n${outer}`;
+    }
+    return { range: { start: at.positionAt(start), end: at.positionAt(end) }, newText };
 }
 
 // ── generic edits ────────────────────────────────────────────────────────────────────────────

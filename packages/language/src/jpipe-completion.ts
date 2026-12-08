@@ -7,7 +7,7 @@ import {
     type CompletionValueItem,
     type NextFeature
 } from 'langium/lsp';
-import { MarkupKind, Position, type TextEdit, type InsertReplaceEdit, CompletionItem, CompletionItemKind, CompletionList, type CompletionParams, InsertTextFormat } from 'vscode-languageserver';
+import { MarkupKind, Position, type TextEdit, type InsertReplaceEdit, CompletionItem, CompletionItemKind, CompletionList, type CompletionParams, InsertTextFormat, InsertTextMode } from 'vscode-languageserver';
 import type { IToken } from 'chevrotain';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -15,7 +15,8 @@ import type { JpipeServices } from './jpipe-module.js';
 import type { JpipeServerLogger } from './jpipe-logger.js';
 import { JPIPE_OPERATORS, UNIVERSAL_CONFIG_KEYS, allowedConfigKeys, renderInvocation } from './jpipe-operators.js';
 import { BUILT_IN_UNIFICATION_METHODS, DEFAULT_UNIFICATION_METHOD } from './jpipe-unification.js';
-import { createLoadEdit, normalizeLoadPath, relativeLoadPath, wordReplaceEdit } from './jpipe-edits.js';
+import { createLoadEdit, emptyBodyAt, emptyBodyEdit, normalizeLoadPath, relativeLoadPath, wordReplaceEdit, type EmptyBody } from './jpipe-edits.js';
+import { SNIPPET_TEXT, modelNameFor, modelSkeleton, skeletonBody, type SkeletonText } from './jpipe-skeleton.js';
 import { concreteKeywordFor, overrideKeywordFor, renderElement } from './jpipe-render.js';
 import {
     isComposition,
@@ -36,11 +37,14 @@ import {
     type JustificationElement,
     type AbstractSupport
 } from './generated/ast.js';
-import { fsPathOf, getLocalElements, qualifiedIdText, writtenNamespace } from './jpipe-utils.js';
+import { folderOf, fsPathOf, getLocalElements, qualifiedIdText, writtenNamespace } from './jpipe-utils.js';
 import { listedIn } from './jpipe-model-contents.js';
 import { messageOf } from './jpipe-errors.js';
 
 const WORD_CHARACTER = /\w/;
+
+/** A skeleton as a popup's preview shows it: the words a snippet's tab stops start with. */
+const PREVIEW_TEXT: SkeletonText = { id: (_index, stem) => stem, label: (_index, word) => word };
 
 /**
  * The word being typed at the very end of `text`, or `''` when the last character is not one.
@@ -382,7 +386,8 @@ export class JpipeCompletionProvider extends DefaultCompletionProvider {
         for (const t of localTemplates) push(descFor(t));
         for (const t of importedTemplates) push(descFor(t));
         for (const d of this.services.shared.workspace.IndexManager.allElements(TemplateRule.$type).toArray()) {
-            push(d);
+            // A template in an editor not saved yet cannot be loaded, so it cannot be implemented.
+            if (d.documentUri.scheme === 'file') push(d);
         }
         return out;
     }
@@ -511,6 +516,8 @@ export class JpipeCompletionProvider extends DefaultCompletionProvider {
                 items = [...templateCompletions, ...items];
             }
         }
+
+        items = [...items, ...this.getSkeletonCompletions(document as LangiumDocument<Unit>, pos, linePfx, items)];
 
         items = this.deduplicateItems(items);
         return { ...result, items };
@@ -705,7 +712,8 @@ export class JpipeCompletionProvider extends DefaultCompletionProvider {
         });
 
         const m = /^\s*load\s+["']([^"']*)$/.exec(linePfx);
-        if (!m) return [];
+        // A file not saved yet has no folder to list, nor to write a relative path from.
+        if (!m || folderOf(document.uri) === undefined) return [];
 
         const partial = m[1];
         const pathStartCol = linePfx.search(/["']/) + 1;
@@ -717,7 +725,8 @@ export class JpipeCompletionProvider extends DefaultCompletionProvider {
         });
 
         const currentUnit = document.parseResult.value as Unit | undefined;
-        const alreadyLoaded = new Set(currentUnit?.imports.map(l => {
+        // The load being written has no path yet while its quote is unclosed: it loads nothing.
+        const alreadyLoaded = new Set(currentUnit?.imports.filter(l => l.path !== undefined).map(l => {
             const p = normalizeLoadPath(l.path);
             return p.startsWith('../') ? p : `./${p}`;
         }) ?? []);
@@ -740,8 +749,10 @@ export class JpipeCompletionProvider extends DefaultCompletionProvider {
         const items: CompletionItem[] = [];
         for (const type of [JustificationRule.$type, TemplateRule.$type]) {
             for (const desc of this.services.shared.workspace.IndexManager.allElements(type)) {
-                const targetUri = desc.documentUri?.toString();
-                if (!targetUri || seen.has(targetUri)) continue;
+                // An editor not saved yet is no file to load, even one named like one.
+                if (desc.documentUri?.scheme !== 'file') continue;
+                const targetUri = desc.documentUri.toString();
+                if (seen.has(targetUri)) continue;
                 seen.add(targetUri);
                 const targetPath = fsPathOf(targetUri);
                 if (targetPath === docPath || !targetPath.endsWith('.jd')) continue;
@@ -836,10 +847,72 @@ export class JpipeCompletionProvider extends DefaultCompletionProvider {
     }
 
     /**
+     * A minimal model to start from, where one can start: a whole model wherever a model may be
+     * declared, which is everywhere in an empty file, and its body in the empty body of a model
+     * that implements nothing. A model that implements a template is given the overrides its
+     * template asks for instead (`getTemplateElementCompletions`), since its conclusion is the
+     * template's.
+     *
+     * Offered beside the keywords, under the same name, so typing `justification` lists the
+     * keyword and the skeleton together and the author picks.
+     */
+    private getSkeletonCompletions(
+        document: LangiumDocument<Unit>, position: Position, linePrefix: string, offered: readonly CompletionItem[]
+    ): CompletionItem[] {
+        const body = emptyBodyAt(document, document.textDocument.offsetAt(position));
+        if (body) {
+            return body.model.parent ? [] : [this.bodySkeletonItem(document, body, position)];
+        }
+        // Where the grammar lets a model start, it offers the keywords, filtered by what is typed:
+        // that either is offered is the test, since `temp` leaves only `template`.
+        const modelMayStart = offered.some(item =>
+            (item.label === 'justification' || item.label === 'template') && item.kind === CompletionItemKind.Keyword);
+        // Only a word, which is what the edit replaces: anything else typed would stay before it.
+        if (!modelMayStart || !/^[ \t]*\w*$/.test(linePrefix)) return [];
+        // Every model the build of this file reads, its loads' included, as the compiler compares
+        // them: a name taken there would be a duplicate model.
+        const taken = this.importService.modelDeclarations(document.parseResult.value, document).map(model => model.name);
+        const fileName = document.uri.path;
+        return (['justification', 'template'] as const).map(kind => {
+            const name = modelNameFor(fileName, kind, taken);
+            return {
+                label: kind,
+                kind: CompletionItemKind.Snippet,
+                labelDetails: { detail: ` ${name} { … }` },
+                detail: `A ${kind} that builds, to start from`,
+                documentation: { kind: MarkupKind.Markdown, value: `\`\`\`jpipe\n${modelSkeleton(kind, name, PREVIEW_TEXT)}\`\`\`` },
+                insertTextFormat: InsertTextFormat.Snippet,
+                insertTextMode: InsertTextMode.asIs,
+                textEdit: wordReplaceEdit(document, position, modelSkeleton(kind, SNIPPET_TEXT.id(1, name), SNIPPET_TEXT, 2))
+            };
+        });
+    }
+
+    private bodySkeletonItem(document: LangiumDocument<Unit>, body: EmptyBody, position: Position): CompletionItem {
+        const kind = isTemplate(body.model) ? 'template' : 'justification';
+        const leaf = kind === 'template' ? '@support' : 'evidence';
+        return {
+            label: `${leaf} → strategy → conclusion`,
+            kind: CompletionItemKind.Snippet,
+            detail: `The smallest ${kind} body that builds`,
+            documentation: { kind: MarkupKind.Markdown, value: `\`\`\`jpipe\n${skeletonBody(kind, PREVIEW_TEXT).join('\n')}\n\`\`\`` },
+            insertTextFormat: InsertTextFormat.Snippet,
+            insertTextMode: InsertTextMode.asIs,
+            sortText: '0_skeleton',
+            preselect: true,
+            textEdit: emptyBodyEdit(document, body, position, skeletonBody(kind, SNIPPET_TEXT))
+        };
+    }
+
+    /**
      * The `@support` elements a justification has still to override, each under the id the
      * override is written with: those its contents still list, since an override, in it or in a
      * template between, replaces the `@support` of that id. Read from its contents whole or not,
      * since a `@support` this can see is worth offering even where others are hidden.
+     *
+     * Offered in an empty body too, where a justification just pointed at a template sits and the
+     * overrides are what it needs first. There is no body node to start from there, since `{ }`
+     * does not parse, so the justification is found from the text around the cursor.
      */
     private async getTemplateElementCompletions(context: CompletionContext): Promise<CompletionItem[]> {
         if (this.logger.shouldLog('debug')) this.logger.debug(`Completion request at line ${context.position.line}:${context.position.character}`);
@@ -847,10 +920,10 @@ export class JpipeCompletionProvider extends DefaultCompletionProvider {
             const currentNode = context.node;
             if (!currentNode) return [];
 
-            const justificationBody = AstUtils.getContainerOfType(currentNode, isJustificationBody);
-            if (!justificationBody) return [];
-
-            const justification = justificationBody.$container as Justification | undefined;
+            const document = context.document as LangiumDocument<Unit>;
+            const emptyBody = emptyBodyAt(document, document.textDocument.offsetAt(context.position));
+            const justification = emptyBody?.model
+                ?? AstUtils.getContainerOfType(currentNode, isJustificationBody)?.$container;
             if (!justification || !isJustification(justification)) return [];
 
             if (!justification.parent?.ref) return [];
@@ -864,7 +937,7 @@ export class JpipeCompletionProvider extends DefaultCompletionProvider {
                 // Only an inherited @support requires an explicit override.
                 if (kind !== 'abstract-support' || !element || own.has(element)) continue;
                 if (suggestedIds.has(key)) continue;
-                const completion = this.createTemplateElementCompletion(element, key, context);
+                const completion = this.createTemplateElementCompletion(element, key, context, emptyBody);
                 if (completion) {
                     suggestedIds.add(key);
                     completions.push(completion);
@@ -880,7 +953,8 @@ export class JpipeCompletionProvider extends DefaultCompletionProvider {
     private createTemplateElementCompletion(
         element: JustificationElement | AbstractSupport,
         idText: string,
-        context: CompletionContext
+        context: CompletionContext,
+        emptyBody?: EmptyBody
     ): CompletionItem | undefined {
         // An @support is offered as the declaration that would override it, not as itself —
         // `@support` is not legal in a justification body.
@@ -900,7 +974,9 @@ export class JpipeCompletionProvider extends DefaultCompletionProvider {
             ? `Required @support element from template${fileSuffix}. Inserts: ${snippet}`
             : `Element from template${fileSuffix}. Inserts: ${snippet}`;
 
-        const textEdit = wordReplaceEdit(context.document, context.position, snippet + '\n');
+        const textEdit = emptyBody
+            ? emptyBodyEdit(context.document as LangiumDocument<Unit>, emptyBody, context.position, [snippet])
+            : wordReplaceEdit(context.document, context.position, snippet + '\n');
 
         return {
             label: `${keyword} ${idText}`,
@@ -911,6 +987,7 @@ export class JpipeCompletionProvider extends DefaultCompletionProvider {
                 description: ` · ${element.$type}`
             },
             insertText: snippet,
+            ...(emptyBody ? { insertTextMode: InsertTextMode.asIs } : {}),
             textEdit,
             sortText: isRequired ? `0_${keyword}_${idText}` : `1_${keyword}_${idText}`,
             documentation
@@ -924,6 +1001,9 @@ export class JpipeCompletionProvider extends DefaultCompletionProvider {
         const currentUnit = currentDoc.parseResult.value as Unit | undefined;
         if (!currentUnit) return undefined;
 
+        // A file not saved yet has no folder to write a `load` from: the reference is offered
+        // without one, and is reported unresolved until the file is saved and the load written.
+        if (folderOf(currentDoc.uri) === undefined) return undefined;
         const currentPath = fsPathOf(currentDoc.uri);
         const targetPath = fsPathOf(documentUri);
 
