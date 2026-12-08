@@ -35,7 +35,7 @@ export const addConclusion = quickFix<typeof JpipeIssue.ConclusionPresent>({
         let node = nodeForDiagnostic(context.document, diagnostic);
         while (node && !isJustification(node) && !isTemplate(node)) node = node.$container;
         const model = node as Justification | Template | undefined;
-        if (!model || model.id !== data.id || model.parent || model.composition) return [];
+        if (model?.id !== data.id || model.parent || model.composition) return [];
 
         return model.contents
             ? conclusionFor(context, model)

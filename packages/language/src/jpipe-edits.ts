@@ -260,28 +260,37 @@ const TYPED = /[\w@-]/;
 function blankBodyEnd(text: string, open: number, cursor?: number): number | undefined {
     let at = open + 1;
     while (at < text.length) {
-        if (text.startsWith('//', at)) {
-            const end = text.indexOf('\n', at);
-            if (end < 0) return undefined;
-            at = end;
-        } else if (text.startsWith('/*', at)) {
-            const end = text.indexOf('*/', at + 2);
-            if (end < 0) return undefined;
-            at = end + 2;
+        const comment = afterComment(text, at);
+        if (comment < 0) return undefined;
+        if (comment > at) {
+            at = comment;
         } else if (text[at] === '}') {
             return at;
         } else if (/\s/.test(text[at])) {
             at++;
-        } else if (cursor !== undefined && TYPED.test(text[at])) {
-            let end = at;
-            while (end < text.length && TYPED.test(text[end])) end++;
-            if (cursor < at || cursor > end) return undefined;
-            at = end;
         } else {
-            return undefined;
+            const word = afterTypedWord(text, at, cursor);
+            if (word < 0) return undefined;
+            at = word;
         }
     }
     return undefined;
+}
+
+/** Where a comment starting at `at` ends: `at` itself when none starts there, `-1` when it never ends. */
+function afterComment(text: string, at: number): number {
+    if (text.startsWith('//', at)) return text.indexOf('\n', at);
+    if (!text.startsWith('/*', at)) return at;
+    const end = text.indexOf('*/', at + 2);
+    return end < 0 ? -1 : end + 2;
+}
+
+/** Where the word starting at `at` ends, if it is the one being typed at `cursor`; `-1` otherwise. */
+function afterTypedWord(text: string, at: number, cursor: number | undefined): number {
+    if (cursor === undefined || !TYPED.test(text[at])) return -1;
+    let end = at;
+    while (end < text.length && TYPED.test(text[end])) end++;
+    return cursor >= at && cursor <= end ? end : -1;
 }
 
 /**
@@ -350,7 +359,8 @@ export function emptyBodyEdit(
     // of its own, opened after `{`, or indented here.
     let lead = `\n${inner}`;
     if (ownLine) lead = before.length > 0 ? '' : inner;
-    let newText = `${lead}${lines.join(`\n${inner}`)}`;
+    const separator = `\n${inner}`;
+    let newText = lead + lines.join(separator);
     if (at.positionAt(body.close).line === line && /^[ \t]*$/.test(text.slice(end, body.close))) {
         end = body.close;
         newText += `\n${outer}`;
