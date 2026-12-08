@@ -137,9 +137,11 @@ export function registerCommands(deps: CommandDeps): void {
     const targetOf = async (arg: unknown): Promise<Model | 'editor' | undefined> => {
         const node = modelOf(arg);
         if (node) return node.model;
-        const editor = vscode.window.activeTextEditor?.document.uri;
-        if (!(arg instanceof vscode.Uri) || editor?.toString() === arg.toString()) {
-            return editor && warnIfUnsaved(editor) ? undefined : 'editor';
+        const editor = vscode.window.activeTextEditor?.document;
+        if (!(arg instanceof vscode.Uri) || editor?.uri.toString() === arg.toString()) {
+            // Only an unsaved *jPipe* editor is refused: with any other editor active, an export
+            // falls back to what the preview last drew (`resolveExportContext`).
+            return editor?.languageId === 'jpipe' && warnIfUnsaved(editor.uri) ? undefined : 'editor';
         }
         // Asked afresh: the Models view only keeps its list current while it is showing.
         const inFile = (await modelsView.freshModels()).filter(m => sameFile(m.uri, arg));
