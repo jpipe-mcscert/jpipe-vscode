@@ -240,6 +240,114 @@ export function insertDeclarationsEdit(
     };
 }
 
+// ── empty bodies ─────────────────────────────────────────────────────────────────────────────
+
+/** A model whose body holds nothing yet, with the offsets of its two braces. */
+export interface EmptyBody {
+    readonly model: Justification | Template;
+    readonly open: number;
+    readonly close: number;
+}
+
+/** What may be typed in an empty body before it holds anything: a keyword or an id, partly. */
+const TYPED = /[\w@-]/;
+
+/**
+ * The offset of the `}` closing a body that holds nothing but blanks, comments and, if `cursor`
+ * is given, the one word being typed there; `undefined` for a body with anything else in it, or
+ * one not closed yet.
+ */
+function blankBodyEnd(text: string, open: number, cursor?: number): number | undefined {
+    let at = open + 1;
+    while (at < text.length) {
+        if (text.startsWith('//', at)) {
+            const end = text.indexOf('\n', at);
+            if (end < 0) return undefined;
+            at = end;
+        } else if (text.startsWith('/*', at)) {
+            const end = text.indexOf('*/', at + 2);
+            if (end < 0) return undefined;
+            at = end + 2;
+        } else if (text[at] === '}') {
+            return at;
+        } else if (/\s/.test(text[at])) {
+            at++;
+        } else if (cursor !== undefined && TYPED.test(text[at])) {
+            let end = at;
+            while (end < text.length && TYPED.test(text[end])) end++;
+            if (cursor < at || cursor > end) return undefined;
+            at = end;
+        } else {
+            return undefined;
+        }
+    }
+    return undefined;
+}
+
+/**
+ * The model whose empty body `offset` is in, if any.
+ *
+ * Read from the text, because the AST cannot say: the grammar requires a body to hold something,
+ * so `{ }` does not parse, and what error recovery leaves of a body while its first word is being
+ * typed is not something to rely on. The model itself is still found, since its header parsed.
+ * A model built by an operator is never one: its braces hold a config block.
+ */
+export function emptyBodyAt(document: LangiumDocument<Unit>, offset: number): EmptyBody | undefined {
+    const text = document.textDocument.getText();
+    for (const model of document.parseResult.value.body) {
+        const node = model.$cstNode;
+        if (!node || model.composition || offset <= node.offset) continue;
+        const open = text.indexOf('{', node.offset);
+        if (open < 0 || offset <= open) continue;
+        const close = blankBodyEnd(text, open, offset);
+        if (close !== undefined && offset <= close) return { model, open, close };
+    }
+    return undefined;
+}
+
+/**
+ * The completion edit writing `lines` into an empty body, from the cursor.
+ *
+ * A completion's edit has to stay on the cursor's line, as VS Code requires, so it replaces only
+ * the word being typed and carries the line breaks in its text: one after `{` when the cursor is
+ * on the brace's line, and one before `}` when the brace is on the cursor's. The lines take the
+ * indentation the cursor's line already has, or one level inside the model's otherwise. Apply it
+ * as it is (`InsertTextMode.asIs`): the indentation is already written.
+ */
+export function emptyBodyEdit(
+    document: LangiumDocument<Unit>,
+    body: EmptyBody,
+    position: Position,
+    lines: readonly string[]
+): TextEdit {
+    const text = document.textDocument.getText();
+    const at = document.textDocument;
+    const offset = at.offsetAt(position);
+
+    let start = offset;
+    while (start > body.open + 1 && TYPED.test(text[start - 1])) start--;
+    let end = offset;
+    while (end < body.close && TYPED.test(text[end])) end++;
+
+    const line = position.line;
+    const openLine = at.positionAt(body.open).line;
+    const outer = indentationOf(document, openLine);
+    const before = text.slice(at.offsetAt(Position.create(line, 0)), start);
+    const ownLine = line !== openLine && /^[ \t]*$/.test(before);
+    const inner = ownLine && before.length > 0 ? before : `${outer}    `;
+
+    // The first line goes where the cursor is: after the indentation already typed, or on a line
+    // of its own, opened after `{`, or indented here.
+    let lead = `\n${inner}`;
+    if (ownLine) lead = before.length > 0 ? '' : inner;
+    let newText = `${lead}${lines.join(`\n${inner}`)}`;
+    if (at.positionAt(body.close).line === line && /^[ \t]*$/.test(text.slice(end, body.close))) {
+        end = body.close;
+        newText += `\n${outer}`;
+    }
+    return { range: { start: at.positionAt(start), end: at.positionAt(end) }, newText };
+}
+
 // ── generic edits ────────────────────────────────────────────────────────────────────────────
 
 /** The range a CST node spans. */

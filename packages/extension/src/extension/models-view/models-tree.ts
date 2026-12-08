@@ -110,6 +110,10 @@ const ZERO: Range = { start: { line: 0, character: 0 }, end: { line: 0, characte
  * range, and a symbol's range is its name, so the extra round trip would return what is already
  * known. A template the server cannot place answers `null`, and it is simply left without
  * children rather than failing the whole view.
+ *
+ * Only models in files are listed. The server also reads jPipe editors not saved yet, so they can
+ * be completed and checked, but a model there is no workspace file: it cannot be previewed, run or
+ * loaded until it is saved, and then it is listed.
  */
 export async function fetchModels(request: RequestFn): Promise<Model[]> {
     const symbols = (await request(WORKSPACE_SYMBOL_REQUEST, { query: '' }) ?? []) as WireWorkspaceSymbol[];
@@ -117,7 +121,7 @@ export async function fetchModels(request: RequestFn): Promise<Model[]> {
     const models = new Map<string, Model>();
     for (const symbol of symbols) {
         const kind = kindOf(symbol.kind);
-        if (!kind || !symbol.name) continue;
+        if (!kind || !symbol.name || !symbol.location.uri.startsWith('file:')) continue;
         const key = keyOf(symbol.location.uri, symbol.name);
         models.set(key, {
             key,

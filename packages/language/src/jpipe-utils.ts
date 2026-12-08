@@ -1,3 +1,4 @@
+import * as path from 'node:path';
 import { type AstNode, type CstNode, GrammarUtils, URI } from 'langium';
 import { DefaultNameProvider } from 'langium';
 import {
@@ -25,6 +26,19 @@ import {
  */
 export function fsPathOf(uri: URI | string): string {
     return (typeof uri === 'string' ? URI.parse(uri) : uri).fsPath;
+}
+
+/**
+ * The folder a document's relative paths are read from, or `undefined` for a document that is not
+ * a file on disk, such as an Untitled editor that has not been saved yet.
+ *
+ * An Untitled editor's URI, `untitled:Untitled-1`, still has an `fsPath`, `/Untitled-1`, and its
+ * folder would be the root of the disk: a `load` would be read from there, and a pattern such as
+ * `**.jd` would walk the whole disk. Until the file is saved, it has no folder to read from.
+ */
+export function folderOf(uri: URI | string): string | undefined {
+    const parsed = typeof uri === 'string' ? URI.parse(uri) : uri;
+    return parsed.scheme === 'file' ? path.dirname(parsed.fsPath) : undefined;
 }
 
 /**

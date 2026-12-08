@@ -13,7 +13,7 @@ import { CodeActionKind, type CodeAction, type Diagnostic } from 'vscode-languag
 import * as path from 'node:path';
 import { Justification as JustificationRule, Template as TemplateRule } from '../generated/ast.js';
 import { createLoadEdit, isLoaded, relativeLoadPath } from '../jpipe-edits.js';
-import { fsPathOf } from '../jpipe-utils.js';
+import { folderOf, fsPathOf } from '../jpipe-utils.js';
 import type { JpipeActionContext, RefactoringDefinition } from './types.js';
 
 /** Langium's code for a reference that resolved to nothing. */
@@ -105,6 +105,8 @@ function linkingErrorRefText(diagnostic: Diagnostic): string | undefined {
  * author expects to reach it through, and it is the load being written that will establish it.
  */
 function candidatePathsFor(context: JpipeActionContext, reference: ModelReference): string[] {
+    // A file not saved yet has no folder for a relative path to start from.
+    if (folderOf(context.document.uri) === undefined) return [];
     const wanted = reference.modelId;
     const index = context.services.shared.workspace.IndexManager;
     const currentPath = fsPathOf(context.document.uri);
@@ -112,7 +114,8 @@ function candidatePathsFor(context: JpipeActionContext, reference: ModelReferenc
 
     for (const type of [JustificationRule.$type, TemplateRule.$type]) {
         for (const description of index.allElements(type)) {
-            if (description.name !== wanted || !description.documentUri) continue;
+            // An editor not saved yet is no file to load.
+            if (description.name !== wanted || description.documentUri?.scheme !== 'file') continue;
             const targetPath = fsPathOf(description.documentUri);
             if (targetPath === currentPath) continue;
             const relative = relativeLoadPath(currentPath, targetPath);

@@ -7,9 +7,15 @@ export * from './jpipe-compiler-codes.js';
 export * from './jpipe-code-action-provider.js';
 export * from './jpipe-language-server.js';
 export { JpipeFormatter } from './jpipe-formatter.js';
+export { JpipeDocumentUpdateHandler } from './jpipe-document-update-handler.js';
 export { JpipeNodeKindProvider, JpipeTypeHierarchyProvider, modelItem, modelSymbolKind, type ModelItem } from './jpipe-type-hierarchy.js';
 export { JpipeCallHierarchyProvider } from './jpipe-call-hierarchy.js';
 export { INDENT_UNIT, indentUnitOf, layoutEdits } from './jpipe-layout.js';
+// The Models view writes a new model with the same skeleton the editor offers.
+export {
+    SNIPPET_TEXT, UNLABELLED_TEXT, modelNameFor, modelSkeleton, skeletonBody,
+    type SkeletonKind, type SkeletonText
+} from './jpipe-skeleton.js';
 export { JPIPE_QUICK_FIXES, JPIPE_REFACTORINGS } from './code-actions/index.js';
 export { ORGANIZE_LOADS_KIND } from './code-actions/organize-loads.js';
 export { CONVERT_MODEL_KIND } from './code-actions/convert-model-kind.js';

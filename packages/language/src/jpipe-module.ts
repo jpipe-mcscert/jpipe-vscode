@@ -22,6 +22,7 @@ import { JpipeExclusionService } from './jpipe-exclusions.js';
 import { JpipeUnificationService } from './jpipe-unification.js';
 import { JpipeParserErrorMessageProvider } from './jpipe-parser-errors.js';
 import { JpipeDocumentBuilder } from './jpipe-document-builder.js';
+import { JpipeDocumentUpdateHandler } from './jpipe-document-update-handler.js';
 import { CompiledContents, DeclaredContents, ModelContents } from './jpipe-model-contents.js';
 import { CompilerReports } from './jpipe-compiler-report.js';
 
@@ -58,13 +59,15 @@ export type JpipeServices = LangiumServices & JpipeAddedServices
  *
  * The language server itself, so that the code-action capability arrives with its kinds
  * attached rather than as a bare boolean; the node-kind provider, so that a template and a
- * justification are told apart in workspace symbols; and the document builder, so that a
- * workspace with no model in it still answers.
+ * justification are told apart in workspace symbols; the document builder, so that a
+ * workspace with no model in it still answers; and the update handler, so that an Untitled editor
+ * is forgotten once closed.
  */
 const JpipeSharedModule: Module<LangiumSharedServices, PartialLangiumSharedServices> = {
     lsp: {
         LanguageServer: (services) => new JpipeLanguageServer(services),
-        NodeKindProvider: () => new JpipeNodeKindProvider()
+        NodeKindProvider: () => new JpipeNodeKindProvider(),
+        DocumentUpdateHandler: (services) => new JpipeDocumentUpdateHandler(services)
     },
     workspace: {
         // Answers requests in a workspace with no model in it; see the class.

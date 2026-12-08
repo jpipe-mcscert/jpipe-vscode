@@ -13,7 +13,7 @@ import { nodeForDiagnostic } from '../jpipe-ast-context.js';
 import { isLoaded, relativeLoadPath } from '../jpipe-edits.js';
 import { JpipeIssue } from '../jpipe-diagnostic-codes.js';
 import { editDistance } from '../jpipe-text.js';
-import { fsPathOf } from '../jpipe-utils.js';
+import { folderOf, fsPathOf } from '../jpipe-utils.js';
 import { quickFix, type JpipeActionContext } from './types.js';
 
 /** Past this, a "did you mean" is guesswork. */
@@ -30,6 +30,8 @@ export const fixLoadPath = quickFix<typeof JpipeIssue.LoadUnresolved>({
         let node = nodeForDiagnostic(context.document, diagnostic);
         while (node && !isLoad(node)) node = node.$container;
         if (!node?.$cstNode || node.path !== data.path) return [];
+        // A file not saved yet has no folder for a relative path to start from.
+        if (folderOf(context.document.uri) === undefined) return [];
 
         const currentPath = fsPathOf(context.document.uri);
         const wanted = path.basename(data.path);
@@ -64,10 +66,10 @@ export const fixLoadPath = quickFix<typeof JpipeIssue.LoadUnresolved>({
     }
 });
 
-/** Every `.jd` file the workspace index has seen. */
+/** Every `.jd` file the workspace index has seen; an editor not saved yet is no file to load. */
 function workspaceModelPaths(context: JpipeActionContext): string[] {
     const documents = context.services.shared.workspace.LangiumDocuments.all.toArray();
-    return documents.map(document => fsPathOf(document.uri));
+    return documents.filter(document => document.uri.scheme === 'file').map(document => fsPathOf(document.uri));
 }
 
 /** The range covering the path text inside the load's quotes. */

@@ -149,18 +149,27 @@ function diagnosticsInScope(document: LangiumDocument, params: CodeActionParams)
     return [...fromClient, ...reachable];
 }
 
-/** Node kinds a diagnostic is understood to be *about*; the innermost one wins. */
+/** Node kinds a diagnostic is understood to be *about*; the innermost one wins, the file last. */
 function isSubject(node: AstNode): boolean {
-    return isJustification(node) || isTemplate(node)
+    return isUnit(node) || isJustification(node) || isTemplate(node)
         || isJustificationElement(node)
         || isRelation(node) || isLoad(node)
         || isComposition(node) || isKeyValDecl(node);
 }
 
-/** The extent of the declaration a diagnostic concerns, found by walking out from its anchor. */
+/**
+ * The extent of the declaration a diagnostic concerns, found by walking out from its anchor.
+ *
+ * A diagnostic anchored on the file itself, outside every declaration, is about the whole file
+ * (`no-empty-unit`), so it reaches the whole file: a file of comments is fixed from any line.
+ */
 function subjectRange(document: LangiumDocument, diagnostic: Diagnostic): Range | undefined {
     let node = nodeForDiagnostic(document, diagnostic);
     while (node && !isSubject(node)) node = node.$container;
+    if (node && isUnit(node)) {
+        const text = document.textDocument;
+        return { start: text.positionAt(0), end: text.positionAt(text.getText().length) };
+    }
     return node?.$cstNode?.range;
 }
 

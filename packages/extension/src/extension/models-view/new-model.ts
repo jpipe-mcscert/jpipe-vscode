@@ -13,8 +13,9 @@
  * where `fsPath` arithmetic would not be.
  */
 import { posix } from 'node:path';
+import { SNIPPET_TEXT, modelSkeleton, type SkeletonKind } from 'jpipe-language';
 
-export type NewModelKind = 'justification' | 'template';
+export type NewModelKind = SkeletonKind;
 
 /**
  * Words the grammar reserves. A model named after one would not parse: the lexer reads it as the
@@ -119,11 +120,10 @@ export interface ImplementedTemplate {
  * The text of a new model, as a snippet: tab stops on the labels, and on the ids, which are
  * mirrored into the relations so renaming one renames its uses.
  *
- * A justification is the smallest argument that builds — evidence supporting a strategy
- * supporting a conclusion — and a template the same with an `@support` in place of the evidence,
- * since a template must have one. Starting from something that builds is what keeps a model from
- * landing in the Errors group the moment it exists. Laid out as the formatter lays it out, so
- * format-on-save has nothing to say about it.
+ * A justification or a template starts as the smallest model that builds, which is the language
+ * server's skeleton (`modelSkeleton`), so a model made here and one completed in the editor start
+ * alike. Starting from something that builds is what keeps a model from landing in the Errors
+ * group the moment it exists.
  *
  * An implementation is the other case: what it must contain is decided by its template, which the
  * language server knows and this module does not. It is written as an empty body, which the
@@ -136,17 +136,7 @@ export function modelSnippet(kind: NewModelKind, name: string, template?: Implem
         const parent = alias ? `${alias}:${template.name}` : template.name;
         return `justification ${name} implements ${parent} {\n}\n`;
     }
-    const leaf = kind === 'template' ? '@support  ' : 'evidence  ';
-    return [
-        `${kind} ${name} {`,
-        `    ${leaf} \${1:e} is "\${2:Evidence}"`,
-        `    strategy   \${3:s} is "\${4:Strategy}"`,
-        `    conclusion \${5:c} is "\${6:Conclusion}"`,
-        `    \${1:e} supports \${3:s}`,
-        `    \${3:s} supports \${5:c}`,
-        `}`,
-        ''
-    ].join('\n');
+    return modelSkeleton(kind, name, SNIPPET_TEXT);
 }
 
 /**
