@@ -464,17 +464,19 @@ export class JpipeImportService {
         }
         const files = changed;
         const reaches = (load: Load, document: LangiumDocument): boolean => {
-            const base = path.dirname(fsPathOf(document.uri));
-            if (!isGlobPattern(load.path)) {
-                return files.includes(comparable(identity(path.resolve(base, load.path))));
-            }
-            let anchor: string;
+            const pattern = isGlobPattern(load.path);
+            const base = folderOf(document.uri);
+            let target: string;
             try {
-                anchor = comparable(identity(path.resolve(base, anchorGlob(load.path).prefix)));
+                const written = pattern ? anchorGlob(load.path).prefix : load.path;
+                // An unsaved document has no folder: only an absolute path or anchor reaches a file.
+                if (base === undefined && !path.isAbsolute(written)) return false;
+                target = comparable(identity(path.resolve(base ?? '/', written)));
             } catch {
                 return false; // a malformed pattern matches nothing, whatever changes
             }
-            const under = anchor.endsWith(path.sep) ? anchor : anchor + path.sep;
+            if (!pattern) return files.includes(target);
+            const under = target.endsWith(path.sep) ? target : target + path.sep;
             return files.some(file => file.startsWith(under));
         };
         const loads = (current: Unit | undefined, document: LangiumDocument) =>

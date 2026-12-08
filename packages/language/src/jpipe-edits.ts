@@ -294,11 +294,18 @@ function blankBodyEnd(text: string, open: number, cursor?: number): number | und
  */
 export function emptyBodyAt(document: LangiumDocument<Unit>, offset: number): EmptyBody | undefined {
     const text = document.textDocument.getText();
-    for (const model of document.parseResult.value.body) {
+    const unit = document.parseResult.value;
+    // Where each declaration starts: a model's brace comes before the next one does, or the model
+    // has none yet, and the next model's must not be taken for it.
+    const starts = [...unit.body, ...unit.imports]
+        .flatMap(node => node.$cstNode ? [node.$cstNode.offset] : [])
+        .sort((a, b) => a - b);
+    for (const model of unit.body) {
         const node = model.$cstNode;
         if (!node || model.composition || offset <= node.offset) continue;
+        const next = starts.find(start => start > node.offset) ?? text.length;
         const open = text.indexOf('{', node.offset);
-        if (open < 0 || offset <= open) continue;
+        if (open < 0 || open >= next || offset <= open) continue;
         const close = blankBodyEnd(text, open, offset);
         if (close !== undefined && offset <= close) return { model, open, close };
     }
@@ -335,6 +342,9 @@ export function emptyBodyEdit(
     const before = text.slice(at.offsetAt(Position.create(line, 0)), start);
     const ownLine = line !== openLine && /^[ \t]*$/.test(before);
     const inner = ownLine && before.length > 0 ? before : `${outer}    `;
+    // On the brace's line, the blanks between the brace and the cursor go too, or they would be
+    // left trailing after `{`. VS Code skips leading blanks when it filters, so the list is the same.
+    if (!ownLine && /^[ \t]*$/.test(text.slice(body.open + 1, start))) start = body.open + 1;
 
     // The first line goes where the cursor is: after the indentation already typed, or on a line
     // of its own, opened after `{`, or indented here.

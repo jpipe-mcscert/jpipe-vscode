@@ -10,6 +10,7 @@
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest';
 import { EmptyFileSystem, type LangiumDocument } from 'langium';
 import { parseHelper } from 'langium/test';
@@ -104,6 +105,17 @@ describe('a load in a document not saved yet', () => {
         const titles = await quickFixTitles(document);
         expect(titles).toContain("Remove load 'lib.jd'");
         expect(titles.filter(title => title.startsWith('Change to'))).toEqual([]);
+    });
+
+    test('is not described on hover as matching nothing, nor relinked on every change', async () => {
+        const document = await parseUnsaved(`load "**.jd"\n${MODEL}`);
+        const hover = await services.Jpipe.lsp.HoverProvider!.getHoverContent(document, {
+            textDocument: { uri: document.uri.toString() },
+            position: { line: 0, character: 7 }
+        });
+        expect(hover).toBeUndefined();
+        const changed = new Set([pathToFileURL(path.join(tmp, 'other.jd')).toString()]);
+        expect(services.Jpipe.references.JpipeImportService.loadsAnyOf(document.parseResult.value, document, changed)).toBe(false);
     });
 
     test('is not completed from the root of the disk', async () => {

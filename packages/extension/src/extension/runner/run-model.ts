@@ -47,8 +47,9 @@ export interface RunDeps {
  */
 export async function saveInputs(document: vscode.TextDocument, libraries: readonly vscode.Uri[] = []): Promise<vscode.Uri | undefined> {
     const loaded = new Set(libraries.map(uri => uri.toString()));
+    // A jPipe editor not saved yet is no input: no file loads it, and saving it would ask where.
     const inputs = new Set([document, ...vscode.workspace.textDocuments
-        .filter(open => open.languageId === 'jpipe' || loaded.has(open.uri.toString()))]);
+        .filter(open => (open.languageId === 'jpipe' && open.uri.scheme === 'file') || loaded.has(open.uri.toString()))]);
     const unsaved = [...inputs].filter(input => input.isDirty);
     const saved = await Promise.all(unsaved.map(input => input.save()));
     return unsaved.find((_, i) => !saved[i])?.uri;

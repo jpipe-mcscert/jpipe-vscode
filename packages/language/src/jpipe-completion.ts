@@ -862,8 +862,11 @@ export class JpipeCompletionProvider extends DefaultCompletionProvider {
         }
         // Where the grammar lets a model start, it offers the keyword: that is the test.
         const modelMayStart = offered.some(item => item.label === 'justification' && item.kind === CompletionItemKind.Keyword);
-        if (!modelMayStart || !/^[ \t]*[\w-]*$/.test(linePrefix)) return [];
-        const taken = document.parseResult.value.body.map(model => model.id);
+        // Only a word, which is what the edit replaces: anything else typed would stay before it.
+        if (!modelMayStart || !/^[ \t]*\w*$/.test(linePrefix)) return [];
+        // Every model the build of this file reads, its loads' included, as the compiler compares
+        // them: a name taken there would be a duplicate model.
+        const taken = this.importService.modelDeclarations(document.parseResult.value, document).map(model => model.name);
         const fileName = document.uri.path;
         return (['justification', 'template'] as const).map(kind => {
             const name = modelNameFor(fileName, kind, taken);

@@ -6,6 +6,10 @@
  * text that does not build. Each accepted completion is therefore applied, re-parsed and
  * re-validated, and a model it starts must come out with no diagnostic at all.
  */
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { beforeAll, describe, expect, test } from 'vitest';
 import { EmptyFileSystem, type LangiumDocument } from 'langium';
 import { parseHelper } from 'langium/test';
@@ -162,6 +166,23 @@ describe('completing a model in an empty file', () => {
         expect(after).toContain('\njustification Qa2 {\n');
     });
 
+    test('is not offered after text it would leave in front of the model', async () => {
+        const { items } = await completeAt(`my-ju${CURSOR}`);
+        expect(snippetNamed(items, 'justification')).toBeUndefined();
+    });
+
+    // The compiler compares every model the build reads, a loaded file's included.
+    test('is named apart from the models of the files it loads', async () => {
+        const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'jpipe-skeleton-'));
+        try {
+            fs.writeFileSync(path.join(folder, 'lib.jd'), 'justification Foo {\n    conclusion c is "C"\n}\n');
+            const completed = await completeAt(`load "./lib.jd"\n\n${CURSOR}`, pathToFileURL(path.join(folder, 'foo.jd')).toString());
+            expect(accept(completed, snippetNamed(completed.items, 'justification')!)).toContain('\njustification Foo2 {\n');
+        } finally {
+            fs.rmSync(folder, { recursive: true, force: true });
+        }
+    });
+
     test('is not offered inside a body', async () => {
         const { items } = await completeAt(`justification J {\n    evidence e is "E"\n    ${CURSOR}\n}`);
         expect(snippetNamed(items, 'justification')).toBeUndefined();
@@ -193,11 +214,18 @@ describe('completing an empty body', () => {
         await expectClean(after);
     });
 
-    // The space before the cursor stays: the edit replaces only what is typed from the cursor
-    // back, since that is the text VS Code filters the list on.
-    test('offers it between spaced braces too', async () => {
-        const completed = await completeAt(`justification J { ${CURSOR} }`);
-        await expectClean(accept(completed, completed.items.find(isSkeletonBody)!));
+    // No blank is left trailing after `{`: the skeleton is laid out as the formatter lays it out.
+    test('offers it between spaced braces too, leaving no trailing blank', async () => {
+        const completed = await completeAt(`justification J {  ${CURSOR}  }`);
+        const after = accept(completed, completed.items.find(isSkeletonBody)!);
+        expect(after).toBe(`justification J {\n${MINIMAL}\n}`);
+    });
+
+    // A model whose header has no brace yet must not take the next model's for its own.
+    test('belongs to the model whose braces they are, not to one still without any', async () => {
+        const { items } = await completeAt(`${TEMPLATE}justification A implements T\ntemplate B {\n    ${CURSOR}\n}`);
+        expect(items.find(isSkeletonBody)?.label).toBe('@support → strategy → conclusion');
+        expect(items.map(item => item.label)).not.toContain('evidence T:a');
     });
 
     test('keeps the indentation of a model that is itself indented', async () => {

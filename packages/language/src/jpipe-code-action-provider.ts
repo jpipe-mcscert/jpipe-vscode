@@ -21,7 +21,7 @@ import {
 import { JPIPE_QUICK_FIXES, JPIPE_REFACTORINGS } from './code-actions/index.js';
 import type { JpipeActionContext, RefactoringDefinition, RegisteredQuickFix } from './code-actions/types.js';
 import { nodeForDiagnostic } from './jpipe-ast-context.js';
-import { issueCodeOf, type JpipeIssueCode, type JpipeIssueData } from './jpipe-diagnostic-codes.js';
+import { JpipeIssue, issueCodeOf, type JpipeIssueCode, type JpipeIssueData } from './jpipe-diagnostic-codes.js';
 import type { JpipeServerLogger } from './jpipe-logger.js';
 import type { JpipeServices } from './jpipe-module.js';
 import { messageOf } from './jpipe-errors.js';
@@ -149,9 +149,9 @@ function diagnosticsInScope(document: LangiumDocument, params: CodeActionParams)
     return [...fromClient, ...reachable];
 }
 
-/** Node kinds a diagnostic is understood to be *about*; the innermost one wins, the file last. */
+/** Node kinds a diagnostic is understood to be *about*; the innermost one wins. */
 function isSubject(node: AstNode): boolean {
-    return isUnit(node) || isJustification(node) || isTemplate(node)
+    return isJustification(node) || isTemplate(node)
         || isJustificationElement(node)
         || isRelation(node) || isLoad(node)
         || isComposition(node) || isKeyValDecl(node);
@@ -160,16 +160,17 @@ function isSubject(node: AstNode): boolean {
 /**
  * The extent of the declaration a diagnostic concerns, found by walking out from its anchor.
  *
- * A diagnostic anchored on the file itself, outside every declaration, is about the whole file
- * (`no-empty-unit`), so it reaches the whole file: a file of comments is fixed from any line.
+ * `no-empty-unit` is about the whole file, so it reaches the whole file: a file of comments is
+ * fixed from any of its lines. Named by its code, not inferred from an anchor outside every
+ * declaration, which a diagnostic about one line may have too.
  */
 function subjectRange(document: LangiumDocument, diagnostic: Diagnostic): Range | undefined {
-    let node = nodeForDiagnostic(document, diagnostic);
-    while (node && !isSubject(node)) node = node.$container;
-    if (node && isUnit(node)) {
+    if (issueCodeOf(diagnostic) === JpipeIssue.NoEmptyUnit) {
         const text = document.textDocument;
         return { start: text.positionAt(0), end: text.positionAt(text.getText().length) };
     }
+    let node = nodeForDiagnostic(document, diagnostic);
+    while (node && !isSubject(node)) node = node.$container;
     return node?.$cstNode?.range;
 }
 
