@@ -1,6 +1,6 @@
 ## Changelog
 
-### v2.4.0 (Unreleased)
+### v2.4.0 (2026-12-08)
 - Leader: Sébastien Mosser
   - Features:
     - **Start a model from something that builds.** In an empty `.jd` file, completion now offers, beside the `justification` and `template` keywords, a whole model named after the file: evidence supporting a strategy supporting a conclusion, the smallest argument the compiler accepts, laid out as Format Document lays it out. Tab moves from one id or label to the next, and renaming an id renames it in the relations too. In the empty body of a justification or a template, completion offers that same argument, with an `@support` in a template. The lightbulb offers the same starting points: Add justification or Add template on an empty file, Fill with a minimal argument on an empty model, and, on any model without a conclusion, Add a conclusion, already supported by the model's top strategy when there is exactly one. The Models view's New Justification and New Template start from the same model, so a model starts alike wherever you create it
