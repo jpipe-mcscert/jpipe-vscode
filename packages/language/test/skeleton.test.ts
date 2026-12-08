@@ -234,6 +234,15 @@ describe('completing an empty body', () => {
         expect(items.map(item => item.label)).not.toContain('evidence T:a');
     });
 
+    // Its label starts with a keyword: typing `evidence` then Enter must give the keyword.
+    test('sorts after the keywords, and is not preselected', async () => {
+        const { items } = await completeAt(`justification J {\n    evidence${CURSOR}\n}`);
+        const skeleton = items.find(isSkeletonBody)!;
+        const keyword = items.find(item => item.label === 'evidence' && item.kind === CompletionItemKind.Keyword)!;
+        expect(skeleton.preselect).toBeFalsy();
+        expect((skeleton.sortText ?? String(skeleton.label)) > (keyword.sortText ?? String(keyword.label))).toBe(true);
+    });
+
     test('keeps the indentation of a model that is itself indented', async () => {
         const completed = await completeAt(`  justification J {${CURSOR}}`);
         const after = accept(completed, completed.items.find(isSkeletonBody)!);

@@ -1326,3 +1326,18 @@ describe('implements completion', () => {
         });
     });
 });
+
+// While a `load` is written, until its quote is closed, error recovery leaves it with no path.
+// Every completion that compares loads must take that as a load of nothing, not throw.
+describe('completing while a load is unfinished', () => {
+
+    test('still offers the templates to implement', async () => {
+        const text = 'template T { conclusion c is "C" }\njustification J implements ';
+        const document = await parse(`${text}\nload "`);
+        const list = await services.Jpipe.lsp.CompletionProvider!.getCompletion(document, {
+            textDocument: { uri: document.uri.toString() },
+            position: document.textDocument.positionAt(text.length)
+        });
+        expect((list?.items ?? []).map(item => item.label)).toContain('T');
+    });
+});

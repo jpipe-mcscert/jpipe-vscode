@@ -145,8 +145,6 @@ export class JpipeImportService {
         }
 
         const base = relativeToDoc ? folderOf(relativeToDoc.uri) : process.cwd();
-        // An unsaved document has no folder: only a pattern anchored at an absolute path matches.
-        if (base === undefined && !path.isAbsolute(anchorGlob(filePath).prefix)) return [];
         const cacheKey = `${base}\u0000${filePath}`;
         const cached = this.globCache.get(cacheKey);
         if (cached) return cached;
@@ -163,6 +161,9 @@ export class JpipeImportService {
         if (hasUpwardSegment(pattern)) {
             throw new GlobUpwardSegmentError();
         }
+        // An unsaved document has no folder: only a pattern anchored at an absolute path matches,
+        // and a relative one is never walked from the root of the disk.
+        if (base === undefined && !path.isAbsolute(prefix)) return [];
         if (!this.isDirectory(root)) {
             throw new GlobAnchorError(root);
         }

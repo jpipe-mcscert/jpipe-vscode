@@ -100,6 +100,12 @@ describe('a load in a document not saved yet', () => {
         expect((document.diagnostics ?? []).filter(d => d.severity === 1).map(d => d.message)).toEqual([]);
     });
 
+    // Malformed wherever it points: reported as such, not as waiting for a save that would not fix it.
+    test('of a malformed relative pattern is reported as malformed', async () => {
+        const document = await parseUnsaved(`load "models/[a.jd"\n${MODEL}`);
+        expect(loadProblems(document).map(d => issueCodeOf(d))).toEqual(['load-malformed-pattern']);
+    });
+
     test('is offered removal, never a path relative to the root of the disk', async () => {
         const document = await parseUnsaved(`load "lib.jd"\n${MODEL}`);
         const titles = await quickFixTitles(document);

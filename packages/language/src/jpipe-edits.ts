@@ -56,8 +56,9 @@ export function normalizeLoadPath(filePath: string): string {
  */
 export function isLoaded(unit: Unit, relativePath: string, namespace?: string): boolean {
     const wanted = normalizeLoadPath(relativePath);
-    return unit.imports.some(load =>
-        normalizeLoadPath(load.path) === wanted && (load.namespace ?? undefined) === namespace);
+    // A load whose quote is not closed yet has no path, and loads nothing.
+    return unit.imports.some(load => load.path !== undefined
+        && normalizeLoadPath(load.path) === wanted && (load.namespace ?? undefined) === namespace);
 }
 
 /** Where a new `load` belongs, and what must follow it to keep the file readable. */

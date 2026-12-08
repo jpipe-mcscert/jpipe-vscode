@@ -6,6 +6,7 @@ import {
     EXTRACT_TEMPLATE_KIND
 } from 'jpipe-language';
 import type { JpipeLogger } from './logger.js';
+import { unsavedReason } from './document-selector.js';
 import type { ExclusionManager } from './exclusions.js';
 import { ImageGenerator, ImageFormat } from './compiler/image-generator.js';
 import type { ReleaseManager } from './compiler/release-manager.js';
@@ -116,6 +117,7 @@ export function registerCommands(deps: CommandDeps): void {
      */
     const exportIn = async (format: ImageFormat): Promise<void> => {
         const { doc, diagramName } = await previewProvider.resolveExportContext();
+        if (doc && warnIfUnsaved(doc.uri)) return;
         await imageGenerator.generateAndSave(format, doc, diagramName);
     };
 
@@ -135,8 +137,10 @@ export function registerCommands(deps: CommandDeps): void {
     const targetOf = async (arg: unknown): Promise<Model | 'editor' | undefined> => {
         const node = modelOf(arg);
         if (node) return node.model;
-        if (!(arg instanceof vscode.Uri)) return 'editor';
-        if (vscode.window.activeTextEditor?.document.uri.toString() === arg.toString()) return 'editor';
+        const editor = vscode.window.activeTextEditor?.document.uri;
+        if (!(arg instanceof vscode.Uri) || editor?.toString() === arg.toString()) {
+            return editor && warnIfUnsaved(editor) ? undefined : 'editor';
+        }
         // Asked afresh: the Models view only keeps its list current while it is showing.
         const inFile = (await modelsView.freshModels()).filter(m => sameFile(m.uri, arg));
         if (inFile.length === 0) {
@@ -242,4 +246,11 @@ export function registerCommands(deps: CommandDeps): void {
         vscode.commands.registerCommand('jpipe.openSettings', () =>
             vscode.commands.executeCommand('workbench.action.openSettings', `@ext:${context.extension.id}`))
     );
+}
+
+/** Whether `uri` is an editor never saved, saying why nothing can be done with it if so. */
+function warnIfUnsaved(uri: vscode.Uri): boolean {
+    const reason = unsavedReason(uri);
+    if (reason) void vscode.window.showWarningMessage(reason);
+    return reason !== undefined;
 }

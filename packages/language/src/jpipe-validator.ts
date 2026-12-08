@@ -1,6 +1,6 @@
 import * as path from 'node:path';
 import { AstUtils, GrammarUtils, type LangiumDocument, type ValidationAcceptor, type ValidationChecks } from 'langium';
-import { GlobExpansionError, anchorGlob, isGlobPattern } from './jpipe-glob.js';
+import { GlobExpansionError, anchorGlob, globToRegExp, isGlobPattern } from './jpipe-glob.js';
 import {
     type JpipeAstType,
     type Unit,
@@ -774,9 +774,12 @@ function placeOf(declaration: ModelDeclaration, lead: string): string {
  * anchored at one. A malformed pattern counts as absolute here, so that its own error is reported.
  */
 function isAbsoluteLoad(loadPath: string): boolean {
+    if (!isGlobPattern(loadPath)) return path.isAbsolute(loadPath);
+    const { prefix, pattern } = anchorGlob(loadPath);
     try {
-        return path.isAbsolute(isGlobPattern(loadPath) ? anchorGlob(loadPath).prefix : loadPath);
+        globToRegExp(pattern);
     } catch {
         return true;
     }
+    return path.isAbsolute(prefix);
 }

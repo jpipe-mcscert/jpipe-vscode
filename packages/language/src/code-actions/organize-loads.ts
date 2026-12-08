@@ -38,7 +38,8 @@ export const organizeLoads = refactoring({
     create(context): CodeAction[] {
         const loads = context.unit.imports;
         if (loads.length < 1) return [];
-        if (!loads.every(load => load.$cstNode)) return [];
+        // A load still being written, its quote not closed, has no path to sort by.
+        if (!loads.every(load => load.$cstNode && load.path !== undefined)) return [];
 
         const first = loads[0].$cstNode!.range.start;
         const last = loads.at(-1)!.$cstNode!.range.end;

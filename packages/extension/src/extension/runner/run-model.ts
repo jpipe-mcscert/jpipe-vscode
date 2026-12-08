@@ -3,6 +3,7 @@ import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import type { JpipeLogger } from '../logger.js';
+import { unsavedReason } from '../document-selector.js';
 import { messageOf } from '../../shared/errors.js';
 import { underWay } from '../../shared/run-kind.js';
 import { findDiagramName } from '../compiler/compiler-invocation.js';
@@ -675,6 +676,11 @@ async function resolveSubject(
     const editor = vscode.window.activeTextEditor;
     if (editor?.document.languageId !== 'jpipe') {
         void vscode.window.showWarningMessage('Open a jPipe model, or pick one in the Models view, to run it.');
+        return undefined;
+    }
+    const unsaved = unsavedReason(editor.document.uri);
+    if (unsaved) {
+        void vscode.window.showWarningMessage(unsaved);
         return undefined;
     }
     let name: string;

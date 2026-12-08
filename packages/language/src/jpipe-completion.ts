@@ -898,8 +898,9 @@ export class JpipeCompletionProvider extends DefaultCompletionProvider {
             documentation: { kind: MarkupKind.Markdown, value: `\`\`\`jpipe\n${skeletonBody(kind, PREVIEW_TEXT).join('\n')}\n\`\`\`` },
             insertTextFormat: InsertTextFormat.Snippet,
             insertTextMode: InsertTextMode.asIs,
-            sortText: '0_skeleton',
-            preselect: true,
+            // After the keywords: its label starts with one, and an author typing `evidence` then
+            // Enter wants the keyword, not five lines.
+            sortText: '2_skeleton',
             textEdit: emptyBodyEdit(document, body, position, skeletonBody(kind, SNIPPET_TEXT))
         };
     }
@@ -1012,7 +1013,7 @@ export class JpipeCompletionProvider extends DefaultCompletionProvider {
         const relativePath = relativeLoadPath(currentPath, targetPath);
         const normalizedRelativePath = normalizeLoadPath(relativePath);
         const isImported = currentUnit.imports.some(
-            load => normalizeLoadPath(load.path) === normalizedRelativePath
+            load => load.path !== undefined && normalizeLoadPath(load.path) === normalizedRelativePath
         );
 
         return { sourceFile: relativePath, isImported };

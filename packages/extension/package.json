@@ -585,34 +585,34 @@
             "editor/title": [
                 {
                     "command": "jpipe.run",
-                    "when": "resourceLangId == jpipe",
+                    "when": "resourceLangId == jpipe && resourceScheme == file",
                     "group": "navigation@0"
                 },
                 {
                     "command": "jpipe.vis.preview",
-                    "when": "resourceLangId == jpipe",
+                    "when": "resourceLangId == jpipe && resourceScheme == file",
                     "group": "navigation@1"
                 }
             ],
             "editor/context": [
                 {
                     "command": "jpipe.vis.preview",
-                    "when": "resourceLangId == jpipe",
+                    "when": "resourceLangId == jpipe && resourceScheme == file",
                     "group": "jpipe@1"
                 },
                 {
                     "submenu": "jpipe.exportAs",
-                    "when": "resourceLangId == jpipe",
+                    "when": "resourceLangId == jpipe && resourceScheme == file",
                     "group": "jpipe@2"
                 },
                 {
                     "command": "jpipe.excludeResource",
-                    "when": "resourceLangId == jpipe && resourcePath not in jpipe.excludedResourcePaths",
+                    "when": "resourceLangId == jpipe && resourceScheme == file && resourcePath not in jpipe.excludedResourcePaths",
                     "group": "jpipe@3"
                 },
                 {
                     "command": "jpipe.includeResource",
-                    "when": "resourceLangId == jpipe && resourcePath in jpipe.excludedResourcePaths",
+                    "when": "resourceLangId == jpipe && resourceScheme == file && resourcePath in jpipe.excludedResourcePaths",
                     "group": "jpipe@3"
                 }
             ],
