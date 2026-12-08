@@ -155,6 +155,12 @@ describe('completing a model in an empty file', () => {
         expect(accept(completed, item)).toMatch(/^justification ReleaseSignoff \{\n {4}evidence {3}e is "Evidence"\n/);
     });
 
+    // The keywords are filtered by what is typed before this sees them: `temp` leaves `template`.
+    test('offers the template while `temp` is typed', async () => {
+        const completed = await completeAt(`temp${CURSOR}`);
+        expect(accept(completed, snippetNamed(completed.items, 'template')!)).toMatch(/^template \w+ \{\n/);
+    });
+
     test('replaces the keyword being typed', async () => {
         const completed = await completeAt(`just${CURSOR}`);
         expect(accept(completed, snippetNamed(completed.items, 'justification')!)).toMatch(/^justification \w+ \{\n/);
@@ -238,6 +244,22 @@ describe('completing an empty body', () => {
         const completed = await completeAt(`justification J {\n    // the release argument\n    ${CURSOR}\n}`);
         const after = accept(completed, completed.items.find(isSkeletonBody)!);
         expect(after).toBe(`justification J {\n    // the release argument\n${MINIMAL}\n}`);
+    });
+
+    // Whatever is inserted there would be part of the comment, and the model would stay empty.
+    test.each([
+        ['a block comment', `justification J {\n    /* to do\n    ${CURSOR}\n    */\n}`],
+        ['the end of a line comment', `justification J {\n    // to do ${CURSOR}\n}`]
+    ])('is not offered inside %s', async (_where, input) => {
+        const { items } = await completeAt(input);
+        expect(items.filter(isSkeletonBody)).toEqual([]);
+    });
+
+    // Comments may sit between a header's words; a brace in one is not the body's.
+    test('finds the body after a comment holding a brace in the header', async () => {
+        const completed = await completeAt(`justification J /* { */ {\n    ${CURSOR}\n}`);
+        const after = accept(completed, completed.items.find(isSkeletonBody)!);
+        expect(after).toBe(`justification J /* { */ {\n${MINIMAL}\n}`);
     });
 
     test('offers a template an @support where the evidence would be', async () => {

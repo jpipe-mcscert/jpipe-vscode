@@ -725,7 +725,8 @@ export class JpipeCompletionProvider extends DefaultCompletionProvider {
         });
 
         const currentUnit = document.parseResult.value as Unit | undefined;
-        const alreadyLoaded = new Set(currentUnit?.imports.map(l => {
+        // The load being written has no path yet while its quote is unclosed: it loads nothing.
+        const alreadyLoaded = new Set(currentUnit?.imports.filter(l => l.path !== undefined).map(l => {
             const p = normalizeLoadPath(l.path);
             return p.startsWith('../') ? p : `./${p}`;
         }) ?? []);
@@ -748,8 +749,10 @@ export class JpipeCompletionProvider extends DefaultCompletionProvider {
         const items: CompletionItem[] = [];
         for (const type of [JustificationRule.$type, TemplateRule.$type]) {
             for (const desc of this.services.shared.workspace.IndexManager.allElements(type)) {
-                const targetUri = desc.documentUri?.toString();
-                if (!targetUri || seen.has(targetUri)) continue;
+                // An editor not saved yet is no file to load, even one named like one.
+                if (desc.documentUri?.scheme !== 'file') continue;
+                const targetUri = desc.documentUri.toString();
+                if (seen.has(targetUri)) continue;
                 seen.add(targetUri);
                 const targetPath = fsPathOf(targetUri);
                 if (targetPath === docPath || !targetPath.endsWith('.jd')) continue;
@@ -860,8 +863,10 @@ export class JpipeCompletionProvider extends DefaultCompletionProvider {
         if (body) {
             return body.model.parent ? [] : [this.bodySkeletonItem(document, body, position)];
         }
-        // Where the grammar lets a model start, it offers the keyword: that is the test.
-        const modelMayStart = offered.some(item => item.label === 'justification' && item.kind === CompletionItemKind.Keyword);
+        // Where the grammar lets a model start, it offers the keywords, filtered by what is typed:
+        // that either is offered is the test, since `temp` leaves only `template`.
+        const modelMayStart = offered.some(item =>
+            (item.label === 'justification' || item.label === 'template') && item.kind === CompletionItemKind.Keyword);
         // Only a word, which is what the edit replaces: anything else typed would stay before it.
         if (!modelMayStart || !/^[ \t]*\w*$/.test(linePrefix)) return [];
         // Every model the build of this file reads, its loads' included, as the compiler compares

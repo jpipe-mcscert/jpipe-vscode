@@ -864,6 +864,15 @@ describe('add-conclusion', () => {
         await expectNoErrors(after);
     });
 
+    test('writes into the body, not into a comment of the header holding a brace', async () => {
+        const after = await expectFixResolves(
+            'justification J /* { */ {\n}',
+            { title: "Fill 'J' with a minimal argument" },
+            JpipeIssue.ConclusionPresent
+        );
+        expect(after).toBe(['justification J /* { */ {', ...MINIMAL_BODY, '}'].join('\n'));
+    });
+
     test('keeps a comment left in the empty body', async () => {
         const after = await expectFixResolves(
             'justification J {\n    // to do\n}',

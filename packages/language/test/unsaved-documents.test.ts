@@ -178,6 +178,20 @@ describe('closing an editor', () => {
 
 describe('a model in a document not saved yet, seen from a file', () => {
 
+    // An Untitled editor may be named like a file, `untitled:/w/draft.jd`, and still be no file.
+    test('is not offered as a file to load, even when named like one', async () => {
+        const draft = 'untitled:/w/draft.jd';
+        services.shared.workspace.TextDocuments!.set(TextDocument.create(draft, 'jpipe', 1, MODEL));
+        await parse(MODEL, { documentUri: draft });
+        const text = 'load "';
+        const document = await parse(text, { documentUri: 'file:///w/app.jd' });
+        const list = await services.Jpipe.lsp.CompletionProvider!.getCompletion(document, {
+            textDocument: { uri: document.uri.toString() },
+            position: document.textDocument.positionAt(text.length)
+        });
+        expect((list?.items ?? []).map(item => item.label)).not.toContain('./draft.jd');
+    });
+
     test('is not offered as a template to implement, since it cannot be loaded', async () => {
         await parseUnsaved('template Draft {\n    @support a is "A"\n    strategy s is "S"\n    conclusion c is "C"\n    a supports s\n    s supports c\n}\n');
         const text = 'justification J implements ';

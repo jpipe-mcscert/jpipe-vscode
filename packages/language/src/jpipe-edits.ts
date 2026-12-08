@@ -144,7 +144,7 @@ function insideOpeningBrace(
 ): BodyInsertion | undefined {
     const modelNode = model.$cstNode;
     if (!modelNode) return undefined;
-    const open = document.textDocument.getText().indexOf('{', modelNode.offset);
+    const open = openingBrace(document.textDocument.getText(), modelNode.offset);
     if (open < 0) return undefined;
     const position = document.textDocument.positionAt(open + 1);
     return { position, indent: `${indentationOf(document, position.line)}    ` };
@@ -219,7 +219,7 @@ export function insertDeclarationsEdit(
     const modelNode = model.$cstNode;
     if (!modelNode) return undefined;
     const text = document.textDocument.getText();
-    const open = text.indexOf('{', modelNode.offset);
+    const open = openingBrace(text, modelNode.offset);
     const close = text.lastIndexOf('}', modelNode.end);
     if (open < 0 || close < open) return undefined;
 
@@ -261,7 +261,7 @@ function blankBodyEnd(text: string, open: number, cursor?: number): number | und
     let at = open + 1;
     while (at < text.length) {
         const comment = afterComment(text, at);
-        if (comment < 0) return undefined;
+        if (comment < 0 || (comment > at && holdsCursor(text, at, comment, cursor))) return undefined;
         if (comment > at) {
             at = comment;
         } else if (text[at] === '}') {
@@ -275,6 +275,36 @@ function blankBodyEnd(text: string, open: number, cursor?: number): number | und
         }
     }
     return undefined;
+}
+
+/**
+ * The offset of the `{` opening the body of the model declared from `from`, before `before`, or
+ * `-1`: the first brace that is not in a comment, since comments may sit between a header's words.
+ */
+export function openingBrace(text: string, from: number, before = text.length): number {
+    let at = from;
+    while (at < before) {
+        const comment = afterComment(text, at);
+        if (comment < 0) return -1;
+        if (comment > at) {
+            at = comment;
+        } else if (text[at] === '{') {
+            return at;
+        } else {
+            at++;
+        }
+    }
+    return -1;
+}
+
+/**
+ * Whether the cursor is in the comment from `start` to `end`, where whatever is inserted would be
+ * part of the comment: a line comment holds the end of its line, a block comment ends before its
+ * closing delimiter.
+ */
+function holdsCursor(text: string, start: number, end: number, cursor: number | undefined): boolean {
+    if (cursor === undefined || cursor <= start) return false;
+    return text.startsWith('//', start) ? cursor <= end : cursor < end;
 }
 
 /** Where a comment starting at `at` ends: `at` itself when none starts there, `-1` when it never ends. */
@@ -313,7 +343,7 @@ export function emptyBodyAt(document: LangiumDocument<Unit>, offset: number): Em
         const node = model.$cstNode;
         if (!node || model.composition || offset <= node.offset) continue;
         const next = starts.find(start => start > node.offset) ?? text.length;
-        const open = text.indexOf('{', node.offset);
+        const open = openingBrace(text, node.offset, next);
         if (open < 0 || open >= next || offset <= open) continue;
         const close = blankBodyEnd(text, open, offset);
         if (close !== undefined && offset <= close) return { model, open, close };
