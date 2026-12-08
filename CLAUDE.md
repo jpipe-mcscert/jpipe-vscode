@@ -39,6 +39,8 @@ jpipe-vscode/                   ← monorepo root (npm workspaces)
         jpipe-type-hierarchy.ts ← `implements` as LSP type hierarchy; model kinds in workspace symbols
         jpipe-call-hierarchy.ts ← compositions as LSP call hierarchy (operands = outgoing calls)
         jpipe-document-builder.ts ← announces build phases even for an empty workspace (else requests hang)
+        jpipe-document-update-handler.ts ← forgets an Untitled document once its editor closes
+        jpipe-skeleton.ts       ← the smallest model that builds: completion, quick fixes and the Models view all write it
         jpipe-layout.ts         ← the house layout, pure over a document (what the formatter runs)
         jpipe-utils.ts          ← getAllElements / getLocalElements (AST helpers)
         jpipe-model-contents.ts ← a model's elements, for every rule and provider: declared or compiled, or *cannot tell* (ADR-VSC-0034)
@@ -73,6 +75,7 @@ jpipe-vscode/                   ← monorepo root (npm workspaces)
             release-selection.ts ← semver precedence + host allowlist, vscode-free (tested)
             run-limit.ts        ← at most two compiler reports at a time, for the language server (tested)
           workspace-paths.ts    ← `[root:]relative/path` setting entries ↔ URIs (exclusions, libraries)
+          document-selector.ts  ← the documents the server reads: `.jd` files and unsaved jPipe editors (tested)
           runner/               ← running justifications with jpipe-runner (ADR-VSC-0025)
             library-scan.ts     ← finds step libraries by reading Python, never importing it: ids and `observes` (tested)
             observed.ts         ← what an evidence's step observes, resolved and checked on disk, for the Outline (tested)
@@ -173,6 +176,9 @@ Four failure modes are errors, worded exactly as the compiler words them: malfor
 
 `load` glob resolution deliberately powers hover but **not** go-to-definition: F12 on a pattern returns nothing, because "go to definition" names one target and a pattern does not. The hover lists the matches as clickable links instead.
 
+### Unsaved documents have no folder
+The client gives the server unsaved jPipe editors (`untitled:` URIs) as well as files, so a model can be completed and checked before it is saved. Such a URI still has an `fsPath` (`/Untitled-1`), whose folder is the root of the disk. **Never derive a folder from a document with `path.dirname(fsPathOf(…))`; ask `folderOf`**, which is `undefined` for anything but a `file:` document. A relative `load` in an unsaved document is reported as waiting for a save, a pattern is never expanded from the root, and no fix or completion writes a path relative to it. Models in unsaved documents are never offered to other files (they cannot be loaded), are left out of the Models view, and are dropped from the workspace when their editor closes (`JpipeDocumentUpdateHandler`). Held by `test/unsaved-documents.test.ts`.
+
 ### Completion scoping
 The `JpipeCompletionProvider` deliberately never falls through to Langium's global workspace index for `JustificationElement` or `Template` references — it restricts candidates to local + explicitly loaded files only. The one exception is `implements` in the `parentTemplateCandidateDescriptions` method, which does consult the workspace index and can auto-insert a `load` statement.
 
@@ -263,7 +269,7 @@ packaging, so a red suite blocks the VSIX.
 
 ### `packages/language/test/`
 
-31 files, integration-style: they import `'jpipe-language'`, which resolves through the package's
+33 files, integration-style: they import `'jpipe-language'`, which resolves through the package's
 `exports` map to the **built** `out/index.js`, and drive the LSP through Langium's test helpers.
 `parsing.test.ts`, `linking.test.ts` and `validating.test.ts` are the core three; the rest cover
 completion, code actions, renaming, globs, layout, hovering, symbols and semantic tokens.

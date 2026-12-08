@@ -3,6 +3,7 @@ import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import type { JpipeLogger } from '../logger.js';
+import { unsavedReason } from '../document-selector.js';
 import { messageOf } from '../../shared/errors.js';
 import { underWay } from '../../shared/run-kind.js';
 import { findDiagramName } from '../compiler/compiler-invocation.js';
@@ -47,8 +48,9 @@ export interface RunDeps {
  */
 export async function saveInputs(document: vscode.TextDocument, libraries: readonly vscode.Uri[] = []): Promise<vscode.Uri | undefined> {
     const loaded = new Set(libraries.map(uri => uri.toString()));
+    // A jPipe editor not saved yet is no input: no file loads it, and saving it would ask where.
     const inputs = new Set([document, ...vscode.workspace.textDocuments
-        .filter(open => open.languageId === 'jpipe' || loaded.has(open.uri.toString()))]);
+        .filter(open => (open.languageId === 'jpipe' && open.uri.scheme === 'file') || loaded.has(open.uri.toString()))]);
     const unsaved = [...inputs].filter(input => input.isDirty);
     const saved = await Promise.all(unsaved.map(input => input.save()));
     return unsaved.find((_, i) => !saved[i])?.uri;
@@ -674,6 +676,11 @@ async function resolveSubject(
     const editor = vscode.window.activeTextEditor;
     if (editor?.document.languageId !== 'jpipe') {
         void vscode.window.showWarningMessage('Open a jPipe model, or pick one in the Models view, to run it.');
+        return undefined;
+    }
+    const unsaved = unsavedReason(editor.document.uri);
+    if (unsaved) {
+        void vscode.window.showWarningMessage(unsaved);
         return undefined;
     }
     let name: string;

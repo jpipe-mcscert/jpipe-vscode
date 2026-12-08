@@ -785,3 +785,169 @@ describe('fix-unification-method', () => {
         expect(titles.some(t => t.toLowerCase().includes('remove'))).toBe(false);
     });
 });
+
+/** The minimal argument, as the fixes write it: laid out as the formatter would, labels empty. */
+const MINIMAL_BODY = [
+    '    evidence   e is ""',
+    '    strategy   s is ""',
+    '    conclusion c is ""',
+    '    e supports s',
+    '    s supports c'
+];
+
+describe('add-model', () => {
+
+    test('starts an empty file with a justification that builds', async () => {
+        const after = await expectFixResolves('', { title: /^Add justification '\w+'$/ }, JpipeIssue.NoEmptyUnit);
+        expect(after).toMatch(/^justification \w+ \{\n/);
+        expect(after.split('\n').slice(1)).toEqual([...MINIMAL_BODY, '}', '']);
+        await expectNoErrors(after);
+    });
+
+    test('or with a template, an @support where the evidence would be', async () => {
+        const after = await expectFixResolves('', { title: /^Add template '\w+'$/ }, JpipeIssue.NoEmptyUnit);
+        expect(after).toMatch(/^template \w+ \{\n    @support   e is ""\n/);
+        await expectNoErrors(after);
+    });
+
+    test('offers the justification first', async () => {
+        const offered = await listCodeActions('');
+        expect(offered.map(action => action.title)).toEqual([
+            expect.stringMatching(/^Add justification /),
+            expect.stringMatching(/^Add template /)
+        ]);
+        expect(offered[0].isPreferred).toBe(true);
+    });
+
+    test('replaces a file of blanks outright', async () => {
+        const after = await expectFixResolves('\n\n   \n', { title: /^Add justification/ }, JpipeIssue.NoEmptyUnit);
+        expect(after).toMatch(/^justification /);
+    });
+
+    // A file of comments is fixed from any of its lines, not only the first, where the
+    // diagnostic is anchored: the problem is the whole file.
+    test('keeps the comments of a file, and is reached from any line of it', async () => {
+        const after = await expectFixResolves(
+            `// The release argument\n/* written by the QA team */\n\n${CURSOR}`,
+            { title: /^Add justification/ },
+            JpipeIssue.NoEmptyUnit
+        );
+        expect(after).toMatch(/^\/\/ The release argument\n\/\* written by the QA team \*\/\n\njustification \w+ \{\n/);
+    });
+
+    // `no-empty-unit` is also reported for a file whose text does not parse at all; a model
+    // added after a misspelt keyword would not parse either.
+    test('is not offered for a file holding text that does not parse', async () => {
+        expect(await titlesMatching('justificaton J {\n    conclusion c is "C"\n}', /^Add (justification|template)/)).toEqual([]);
+    });
+});
+
+describe('add-conclusion', () => {
+
+    test('fills an empty justification with a minimal argument', async () => {
+        const after = await expectFixResolves(
+            'justification J {\n}',
+            { title: "Fill 'J' with a minimal argument" },
+            JpipeIssue.ConclusionPresent
+        );
+        expect(after).toBe(['justification J {', ...MINIMAL_BODY, '}'].join('\n'));
+        await expectNoErrors(after);
+    });
+
+    test('fills an empty template with an @support where the evidence would be', async () => {
+        const after = await expectFixResolves(
+            'template T { }',
+            { title: "Fill 'T' with a minimal argument" },
+            JpipeIssue.ConclusionPresent
+        );
+        expect(after).toContain('\n    @support   e is ""\n');
+        await expectNoErrors(after);
+    });
+
+    test('writes into the body, not into a comment of the header holding a brace', async () => {
+        const after = await expectFixResolves(
+            'justification J /* { */ {\n}',
+            { title: "Fill 'J' with a minimal argument" },
+            JpipeIssue.ConclusionPresent
+        );
+        expect(after).toBe(['justification J /* { */ {', ...MINIMAL_BODY, '}'].join('\n'));
+    });
+
+    test('keeps a comment left in the empty body', async () => {
+        const after = await expectFixResolves(
+            'justification J {\n    // to do\n}',
+            { title: "Fill 'J' with a minimal argument" },
+            JpipeIssue.ConclusionPresent
+        );
+        expect(after).toContain('    s supports c\n    // to do\n}');
+    });
+
+    test('is offered from inside the empty body, and prefers the minimal argument', async () => {
+        const offered = (await listCodeActions(`justification J {\n    ${CURSOR}\n}`))
+            .filter(action => action.kind === CodeActionKind.QuickFix);
+        expect(offered.map(action => action.title)).toEqual([
+            "Fill 'J' with a minimal argument",
+            "Add a conclusion to 'J'"
+        ]);
+        expect(offered[0].isPreferred).toBe(true);
+    });
+
+    test('can add the conclusion alone to an empty body', async () => {
+        const after = await expectFixResolves(
+            'justification J {\n}',
+            { title: "Add a conclusion to 'J'" },
+            JpipeIssue.ConclusionPresent
+        );
+        expect(after).toBe('justification J {\n    conclusion c is ""\n}');
+    });
+
+    test('supports the conclusion with the one strategy that supports nothing yet', async () => {
+        const after = await expectFixResolves(
+            'justification J {\n    evidence e is "E"\n    strategy s is "S"\n    e supports s\n}',
+            { title: "Add a conclusion to 'J', supported by 's'" },
+            JpipeIssue.ConclusionPresent
+        );
+        expect(after).toBe('justification J {\n    evidence e is "E"\n    strategy s is "S"\n    conclusion c is ""\n    e supports s\n    s supports c\n}');
+        await expectNoErrors(after);
+    });
+
+    test('adds the conclusion alone when no strategy, or several, could support it', async () => {
+        const none = await expectFixResolves(
+            'justification J {\n    evidence e is "E"\n}',
+            { title: "Add a conclusion to 'J'" },
+            JpipeIssue.ConclusionPresent
+        );
+        expect(none).not.toContain('supports c');
+
+        const two = await expectFixResolves(
+            'justification J {\n    evidence e is "E"\n    strategy s is "S"\n    strategy t is "T"\n    e supports s\n    e supports t\n}',
+            { title: "Add a conclusion to 'J'" },
+            JpipeIssue.ConclusionPresent
+        );
+        expect(two).not.toContain('supports c');
+    });
+
+    test('picks an id that is not already taken', async () => {
+        const after = await applyCodeAction(
+            'justification J {\n    evidence c is "E"\n}',
+            { title: "Add a conclusion to 'J'" }
+        );
+        expect(after).toContain('conclusion c1 is ""');
+    });
+
+    // Its conclusion is the template's: one of its own would be discarded by the compiler. The
+    // template is reported too, and that is where the fix is offered.
+    test('is not offered to a model that implements a template', async () => {
+        const input = 'template T {\n    @support a is "A"\n    strategy s is "S"\n    a supports s\n}\njustification J implements T {\n    evidence T:a is "A"\n}';
+        const offered = await actionTitles(input, CodeActionKind.QuickFix);
+        expect(offered).not.toContain("Add a conclusion to 'J'");
+        expect(offered).toContain("Add a conclusion to 'T', supported by 's'");
+    });
+});
+
+/** Asserts that `text` parses and that nothing in it is an error: a model that builds. */
+async function expectNoErrors(text: string): Promise<void> {
+    const document = await parseValidated(text);
+    expect(document.parseResult.parserErrors.map(error => error.message), text).toEqual([]);
+    expect((document.diagnostics ?? []).filter(d => d.severity === 1).map(d => d.message), text).toEqual([]);
+}

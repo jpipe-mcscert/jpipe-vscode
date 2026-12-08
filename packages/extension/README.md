@@ -48,9 +48,11 @@ thing to fix.
 
 #### How to use the plugin?
 
-Simply open a file using the `.jd` extension.
+Simply open a file using the `.jd` extension, or a new editor set to the jPipe language.
 
-You get syntax highlighting, live validation, completion, hover and go-to-definition across the
+In an empty file, wherever a model may start, or in an empty model, completion (`⌃Space` /
+`Ctrl+Space`) and the lightbulb offer the smallest model that builds, evidence supporting a strategy supporting a conclusion, to start
+from. You get syntax highlighting, live validation, completion, hover and go-to-definition across the
 files a model `load`s, quick fixes on the lightbulb (`⌘.` / `Ctrl+.`), refactorings under
 **Refactor…**, **Format Document** (`⇧⌥F` / `Shift+Alt+F`) to lay a model out, and a diagram
 preview you can export. The jPipe shield in the activity bar opens a **Models** view listing every

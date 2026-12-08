@@ -166,6 +166,16 @@ describe('fetching the models', () => {
         expect((await fetchModels(request)).map(m => m.name)).toEqual(['Signoff']);
     });
 
+    // The server reads jPipe editors that are not saved, so it can complete and check them; a
+    // model there cannot be previewed, run or loaded, so it waits to be listed until it is saved.
+    test('ignores models in an editor not saved yet', async () => {
+        const { request } = server([
+            symbol('Signoff', SYMBOL_KIND_INTERFACE, LIB),
+            symbol('Draft', SYMBOL_KIND_CLASS, 'untitled:Untitled-1')
+        ], {});
+        expect((await fetchModels(request)).map(m => m.name)).toEqual(['Signoff']);
+    });
+
     test('a template the server cannot place loses its children, not the view', async () => {
         const { request } = server([
             symbol('Broken', SYMBOL_KIND_INTERFACE, LIB),

@@ -18,6 +18,7 @@ import { RunPanel } from './runner/run-panel.js';
 import { COMPILER_INPUTS_CHANGED, COMPILER_REPORT, SET_EXCLUDED_PATHS, SET_UNIFICATION_METHODS } from '../shared/lsp-protocol.js';
 import { displayMessageOf, messageOf } from '../shared/errors.js';
 import { JpipeLogger } from './logger.js';
+import { JPIPE_DOCUMENT_SELECTOR } from './document-selector.js';
 
 let client: LanguageClient;
 
@@ -205,7 +206,7 @@ function startLanguageClient(context: vscode.ExtensionContext, logger: JpipeLogg
     context.subscriptions.push(outputChannel, traceOutputChannel);
 
     const clientOptions: LanguageClientOptions = {
-        documentSelector: [{ scheme: 'file', language: 'jpipe' }],
+        documentSelector: JPIPE_DOCUMENT_SELECTOR,
         outputChannel,
         traceOutputChannel,
         revealOutputChannelOn: RevealOutputChannelOn.Info,

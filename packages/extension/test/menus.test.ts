@@ -15,7 +15,7 @@ const EXPORT_AS = 'jpipe.exportAs';
 
 /** Each place a model is right-clicked, and the `when` fragment that says "this is a model". */
 const PLACES = [
-    { menu: 'editor/context', isModel: 'resourceLangId == jpipe' },
+    { menu: 'editor/context', isModel: 'resourceLangId == jpipe && resourceScheme == file' },
     { menu: 'explorer/context', isModel: "resourceExtname == '.jd'" },
     { menu: 'view/item/context', isModel: 'view == jpipe.models && viewItem =~ /^jpipe\\.model\\.' }
 ];
@@ -46,6 +46,17 @@ describe('a justification in the Models view', () => {
         const inMenu = entries.filter(e => e.group?.startsWith('1_model@')).sort((a, b) => a.group!.localeCompare(b.group!));
         expect(inMenu.slice(0, 2).map(idOf)).toEqual(['jpipe.run', 'jpipe.check']);
         expect(entries.filter(e => e.group?.startsWith('inline')).map(idOf)).toEqual(['jpipe.run']);
+    });
+});
+
+// The compiler and the runner read files: an editor never saved is none, and its path would be
+// `/Untitled-1`. The server reads such an editor all the same, for completion and checks.
+describe('an editor not saved yet', () => {
+
+    test.each(['editor/title', 'editor/context'])('is offered nothing from %s that acts on a jPipe model', menu => {
+        for (const entry of menus[menu].filter(e => e.when?.includes('resourceLangId == jpipe'))) {
+            expect(entry.when, idOf(entry)).toContain('resourceScheme == file');
+        }
     });
 });
 

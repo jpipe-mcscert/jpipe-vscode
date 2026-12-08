@@ -17,6 +17,16 @@ import type {
 } from '../../shared/preview-protocol.js';
 import type { JpipeLogger } from '../logger.js';
 import { asProcessFailure, displayMessageOf, messageOf } from '../../shared/errors.js';
+import { unsavedReason } from '../document-selector.js';
+
+/**
+ * A jPipe document the compiler can read. An Untitled jPipe editor gets the language server but
+ * never the compiler: following the cursor into one would run it on `/Untitled-1` and replace
+ * the panel with a failed report.
+ */
+function isOnDisk(document: vscode.TextDocument): boolean {
+    return document.languageId === 'jpipe' && unsavedReason(document.uri) === undefined;
+}
 
 export class PreviewProvider {
     private static webviewPanel: vscode.WebviewPanel | undefined;
@@ -88,7 +98,7 @@ export class PreviewProvider {
     private async exportFromPanel(format: ImageFormat): Promise<void> {
         const active = vscode.window.activeTextEditor?.document;
         const target = panelExportTarget({
-            activeJpipeUri: active?.languageId === 'jpipe' ? active.uri.toString() : undefined,
+            activeJpipeUri: active && isOnDisk(active) ? active.uri.toString() : undefined,
             renderedUri: this.lastRenderedDocumentUri,
             renderedDiagram: this.lastRenderedDiagramName
         });
@@ -145,10 +155,10 @@ export class PreviewProvider {
      */
     private async resolveActiveJpipeDocument(): Promise<{ document: vscode.TextDocument; editor: vscode.TextEditor | undefined } | undefined> {
         const activeEditor = vscode.window.activeTextEditor;
-        if (activeEditor?.document.languageId === 'jpipe') {
+        if (activeEditor && isOnDisk(activeEditor.document)) {
             return { document: activeEditor.document, editor: activeEditor };
         }
-        const visibleEditor = vscode.window.visibleTextEditors.find(e => e.document.languageId === 'jpipe');
+        const visibleEditor = vscode.window.visibleTextEditors.find(e => isOnDisk(e.document));
         if (visibleEditor) {
             return { document: visibleEditor.document, editor: visibleEditor };
         }
@@ -193,7 +203,7 @@ export class PreviewProvider {
 
     private setupEventListeners(context: vscode.ExtensionContext): void {
         const saveListener = vscode.workspace.onDidSaveTextDocument((document) => {
-            if (document.languageId !== 'jpipe' || !PreviewProvider.webviewPanel || PreviewProvider.webviewDisposed) return;
+            if (!isOnDisk(document) || !PreviewProvider.webviewPanel || PreviewProvider.webviewDisposed) return;
             this.unsaved = false;
             this.post({ type: 'setUnsaved', unsaved: false });
             const editor = vscode.window.visibleTextEditors.find(e => e.document === document);
@@ -201,13 +211,13 @@ export class PreviewProvider {
         });
 
         const changeListener = vscode.workspace.onDidChangeTextDocument((e) => {
-            if (e.document.languageId !== 'jpipe' || !PreviewProvider.webviewPanel || PreviewProvider.webviewDisposed) return;
+            if (!isOnDisk(e.document) || !PreviewProvider.webviewPanel || PreviewProvider.webviewDisposed) return;
             this.unsaved = true;
             this.post({ type: 'setUnsaved', unsaved: true });
         });
 
         const cursorListener = vscode.window.onDidChangeTextEditorSelection((e) => {
-            if (e.textEditor.document.languageId !== 'jpipe' || !PreviewProvider.webviewPanel || PreviewProvider.webviewDisposed) return;
+            if (!isOnDisk(e.textEditor.document) || !PreviewProvider.webviewPanel || PreviewProvider.webviewDisposed) return;
             const doc = e.textEditor.document;
             const editor = e.textEditor;
             // The diagram under the cursor is only asked for in diagram mode; the diagnostic view

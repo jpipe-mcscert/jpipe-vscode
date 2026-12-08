@@ -13,7 +13,7 @@ import {
     type JustificationElement,
     type Unit
 } from './generated/ast.js';
-import { fsPathOf, getAllElements, qualifiedIdText } from './jpipe-utils.js';
+import { folderOf, fsPathOf, getAllElements, qualifiedIdText } from './jpipe-utils.js';
 import { byCodeUnit } from './jpipe-text.js';
 import { messageOf } from './jpipe-errors.js';
 import {
@@ -97,13 +97,16 @@ export class JpipeImportService {
     /**
      * Resolve a (possibly relative) import path to an absolute OS-native filesystem
      * path, relative to `relativeToDoc` when the path is not already absolute.
+     *
+     * `undefined` for a relative path in a document that is not saved to disk: it has no folder
+     * to be relative to (`folderOf`).
      */
-    resolveFsPath(filePath: string, relativeToDoc?: LangiumDocument): string {
+    resolveFsPath(filePath: string, relativeToDoc?: LangiumDocument): string | undefined {
         if (relativeToDoc && !path.isAbsolute(filePath)) {
             // Use fsPath (native path), not URI.path — see fsPathOf docs. On Windows
             // URI.path is `/c:/...` which breaks win32 path.resolve/fs.existsSync.
-            const currentDir = path.dirname(fsPathOf(relativeToDoc.uri));
-            return path.resolve(currentDir, filePath);
+            const currentDir = folderOf(relativeToDoc.uri);
+            return currentDir === undefined ? undefined : path.resolve(currentDir, filePath);
         }
         return filePath;
     }
@@ -115,6 +118,7 @@ export class JpipeImportService {
      */
     resolveExistingImportPath(filePath: string, relativeToDoc?: LangiumDocument): string | undefined {
         const resolvedPath = this.resolveFsPath(filePath, relativeToDoc);
+        if (resolvedPath === undefined) return undefined;
         const resolvedUri = URI.file(resolvedPath);
         if (this.services.shared.workspace.LangiumDocuments.getDocument(resolvedUri)) {
             return resolvedPath;
@@ -140,9 +144,7 @@ export class JpipeImportService {
             return resolved ? [resolved] : [];
         }
 
-        const base = relativeToDoc
-            ? path.dirname(fsPathOf(relativeToDoc.uri))
-            : process.cwd();
+        const base = relativeToDoc ? folderOf(relativeToDoc.uri) : process.cwd();
         const cacheKey = `${base}\u0000${filePath}`;
         const cached = this.globCache.get(cacheKey);
         if (cached) return cached;
@@ -150,7 +152,7 @@ export class JpipeImportService {
         const { prefix, pattern } = anchorGlob(filePath);
         // The literal prefix is resolved exactly like a literal load path, which is what lets a
         // pattern reach a sibling directory or an absolute location.
-        const root = path.resolve(base, prefix);
+        const root = path.resolve(base ?? '/', prefix);
 
         // Same order of checks as the compiler, so identical input draws an identical complaint:
         // syntax first (a malformed pattern is malformed wherever it points), then the
@@ -159,6 +161,9 @@ export class JpipeImportService {
         if (hasUpwardSegment(pattern)) {
             throw new GlobUpwardSegmentError();
         }
+        // An unsaved document has no folder: only a pattern anchored at an absolute path matches,
+        // and a relative one is never walked from the root of the disk.
+        if (base === undefined && !path.isAbsolute(prefix)) return [];
         if (!this.isDirectory(root)) {
             throw new GlobAnchorError(root);
         }
@@ -260,6 +265,7 @@ export class JpipeImportService {
      */
     parseDocumentFromPath(filePath: string, relativeToDoc?: LangiumDocument): LangiumDocument | undefined {
         const resolvedPath = this.resolveFsPath(filePath, relativeToDoc);
+        if (resolvedPath === undefined) return undefined;
 
         const resolvedUri = URI.file(resolvedPath);
         const existingDoc = this.services.shared.workspace.LangiumDocuments.getDocument(resolvedUri);
@@ -459,17 +465,19 @@ export class JpipeImportService {
         }
         const files = changed;
         const reaches = (load: Load, document: LangiumDocument): boolean => {
-            const base = path.dirname(fsPathOf(document.uri));
-            if (!isGlobPattern(load.path)) {
-                return files.includes(comparable(identity(path.resolve(base, load.path))));
-            }
-            let anchor: string;
+            const pattern = isGlobPattern(load.path);
+            const base = folderOf(document.uri);
+            let target: string;
             try {
-                anchor = comparable(identity(path.resolve(base, anchorGlob(load.path).prefix)));
+                const written = pattern ? anchorGlob(load.path).prefix : load.path;
+                // An unsaved document has no folder: only an absolute path or anchor reaches a file.
+                if (base === undefined && !path.isAbsolute(written)) return false;
+                target = comparable(identity(path.resolve(base ?? '/', written)));
             } catch {
                 return false; // a malformed pattern matches nothing, whatever changes
             }
-            const under = anchor.endsWith(path.sep) ? anchor : anchor + path.sep;
+            if (!pattern) return files.includes(target);
+            const under = target.endsWith(path.sep) ? target : target + path.sep;
             return files.some(file => file.startsWith(under));
         };
         const loads = (current: Unit | undefined, document: LangiumDocument) =>

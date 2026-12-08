@@ -21,7 +21,7 @@ import * as path from 'node:path';
 import { AstUtils, type LangiumDocument } from 'langium';
 import type { JustificationElement, Justification, Template } from './generated/ast.js';
 import {
-    bind, buildsOnCycle, expandedElements, expandedOnto, fsPathOf, getLocalElements, implementsChain, implementsLoops,
+    bind, buildsOnCycle, expandedElements, expandedOnto, folderOf, fsPathOf, getLocalElements, implementsChain, implementsLoops,
     qualify, writtenNamespace, type Binding, type ModelElement
 } from './jpipe-utils.js';
 import { fileKey } from './jpipe-import.js';
@@ -164,7 +164,9 @@ function buildClosure(model: Justification | Template): Array<Justification | Te
 function fileOf(source: string | undefined, report: CompilerReport, document: LangiumDocument): string {
     const own = fsPathOf(document.uri);
     if (source === undefined || source === report.source) return own;
-    return path.resolve(path.dirname(own), source);
+    // A report is only ever asked of a file, but a folder is only ever asked of `folderOf`.
+    const folder = folderOf(document.uri);
+    return folder === undefined ? own : path.resolve(folder, source);
 }
 
 /** The file a model is declared in, and the lines it spans there, 1-based as the compiler counts them. */
