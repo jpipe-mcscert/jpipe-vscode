@@ -1126,8 +1126,8 @@
     },
     "dependencies": {
         "jpipe-language": "2.4.0",
-        "vscode-languageclient": "~10.1.2",
-        "vscode-languageserver": "~10.1.2"
+        "vscode-languageclient": "~12.0.0",
+        "vscode-languageserver": "~11.0.2"
     },
     "devDependencies": {
         "@types/vscode": "~1.91.0",
