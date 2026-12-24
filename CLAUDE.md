@@ -4,7 +4,7 @@
 
 This is a VS Code extension and Language Server for **jPipe**, a DSL for justification modeling (used in software certification contexts at McMaster University / McSCert). Users write `.jd` files describing justification structures; the extension provides syntax highlighting, validation, completions, and diagram preview/export.
 
-**Stack:** TypeScript, Langium 4.3 (language framework), Vitest (tests), esbuild (extension bundler), vsce (publishing).
+**Stack:** TypeScript, Langium 4.5 (language framework), Vitest (tests), esbuild (extension bundler), vsce (publishing).
 
 ---
 
