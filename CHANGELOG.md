@@ -1,5 +1,10 @@
 ## Changelog
 
+### v2.4.1 (Unreleased)
+- Leader: Sébastien Mosser
+  - Maintenance:
+    - Updated the language engine and the editor-integration libraries the extension is built on. Nothing you do in the editor should behave differently, and VS Code 1.91 is still the oldest editor supported. This clears two moderate security advisories in a library the extension ships
+
 ### v2.4.0 (2026-12-08)
 - Leader: Sébastien Mosser
   - Features:
